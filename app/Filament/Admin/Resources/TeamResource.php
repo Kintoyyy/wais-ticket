@@ -1,0 +1,42 @@
+<?php
+
+namespace App\Filament\Admin\Resources;
+
+use App\Enums\Role;
+use App\Filament\Admin\Resources\TeamResource\Pages;
+use App\Models\Team;
+use Filament\Forms\Components\CheckboxList;
+use Filament\Forms\Components\TextInput;
+use Filament\Resources\Resource;
+use Filament\Schemas\Schema;
+use Filament\Tables\Columns\TextColumn;
+use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Builder;
+
+class TeamResource extends Resource
+{
+    protected static ?string $model = Team::class;
+
+    protected static string|\BackedEnum|null $navigationIcon = 'heroicon-o-user-group';
+
+    protected static string|\UnitEnum|null $navigationGroup = 'Settings';
+
+    public static function form(Schema $schema): Schema
+    {
+        return $schema->columns(1)->components([
+            TextInput::make('name')->required()->maxLength(255)->unique(ignoreRecord: true),
+            CheckboxList::make('users')->label('Members')->columns(2)
+                ->relationship('users', 'name', fn (Builder $query) => $query->whereNull('telco_id')->whereIn('role', Role::staff())),
+        ]);
+    }
+
+    public static function table(Table $table): Table
+    {
+        return $table->columns([TextColumn::make('name'), TextColumn::make('users.name')->label('Members')->badge()->color('gray')]);
+    }
+
+    public static function getPages(): array
+    {
+        return ['index' => Pages\ListTeams::route('/'), 'create' => Pages\CreateTeam::route('/create'), 'edit' => Pages\EditTeam::route('/{record}/edit')];
+    }
+}

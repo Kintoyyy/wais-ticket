@@ -1,0 +1,255 @@
+<?php
+
+namespace App\Services\LibreNms;
+
+use App\Enums\CloseReason;
+use App\Enums\Severity;
+use App\Enums\TicketSource;
+use App\Enums\TicketStatus;
+use App\Models\Asset;
+use App\Models\IssueType;
+use App\Models\LibrenmsConnection;
+use App\Models\MonitorAlert;
+use App\Models\Ticket;
+use App\Models\User;
+use App\Services\Tickets\TicketService;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
+
+/** Turns LibreNMS alerts into tickets, without flooding the queue. */
+class AlertTicketService
+{
+    /** Devices failing within this many minutes of each other count as one outage. */
+    private const MASS_MINUTES = 5;
+
+    /** An alert can slip between two state queries, so one missed fetch is not yet a recovery. */
+    private const MISSED_SECONDS = 90;
+
+    public function __construct(private TicketService $tickets) {}
+
+    /**
+     * @param  array<int, array<string, mixed>>  $alerts  the complete list of open alerts, keyed by ID
+     * @param  array<int, array{name: ?string, severity: ?string}>  $rules
+     */
+    public function process(LibrenmsConnection $connection, array $alerts, array $rules = []): void
+    {
+        DB::transaction(function () use ($connection, $alerts, $rules): void {
+            $this->recordOpen($connection, $alerts, $rules);
+            $this->recordCleared($connection, array_keys($alerts));
+            $this->openTickets($connection);
+            $this->resolveRecovered($connection);
+        });
+    }
+
+    public function createFromAlert(MonitorAlert $alert, User $actor): Ticket
+    {
+        return DB::transaction(function () use ($alert, $actor): Ticket {
+            $alert = MonitorAlert::lockForUpdate()->findOrFail($alert->id);
+
+            return $alert->ticket ?? $this->createTicket(collect([$alert]), $actor);
+        });
+    }
+
+    private function recordOpen(LibrenmsConnection $connection, array $alerts, array $rules): void
+    {
+        $assets = $connection->assets()->pluck('id', 'librenms_device_id');
+
+        foreach ($alerts as $id => $alert) {
+            $rule = $rules[(int) $alert['rule_id']] ?? null;
+            $row = MonitorAlert::firstOrNew(['open_key' => "{$connection->id}:{$id}"], ['raised_at' => now()]);
+            $row->fill([
+                'telco_id' => $connection->telco_id,
+                'librenms_connection_id' => $connection->id,
+                'asset_id' => $assets[(int) $alert['device_id']] ?? null,
+                'external_id' => $id,
+                'device_id' => (int) $alert['device_id'],
+                'rule_id' => (int) $alert['rule_id'],
+                'rule_name' => mb_substr((string) ($rule['name'] ?? $alert['name'] ?? $alert['rule'] ?? "Rule {$alert['rule_id']}"), 0, 255),
+                'severity' => $alert['severity'] ?? $rule['severity'] ?? $row->severity ?? 'warning',
+                'last_seen_at' => now(),
+            ])->save();
+        }
+    }
+
+    private function recordCleared(LibrenmsConnection $connection, array $openIds): void
+    {
+        $cleared = $connection->alerts()
+            ->whereNotNull('open_key')
+            ->whereNotIn('external_id', $openIds)
+            ->where('last_seen_at', '<=', now()->subSeconds(self::MISSED_SECONDS))
+            ->with(['asset', 'ticket'])
+            ->get();
+
+        $cleared->each->update(['open_key' => null, 'cleared_at' => now()]);
+
+        foreach ($cleared->whereNotNull('ticket_id')->groupBy('ticket_id') as $group) {
+            $this->post($group->first()->ticket, "LibreNMS: recovered\n".$this->describe($group));
+        }
+    }
+
+    private function openTickets(LibrenmsConnection $connection): void
+    {
+        $waiting = $connection->alerts()
+            ->whereNotNull('open_key')->whereNull('ticket_id')->where('severity', 'critical')
+            ->with('asset')->orderBy('raised_at')->orderBy('id')->get()
+            ->filter(fn (MonitorAlert $a) => $a->asset?->isInScope());
+
+        $ready = fn () => $waiting
+            ->where('ticket_id', null)
+            ->filter(fn (MonitorAlert $a) => $a->raised_at->lte(now()->subMinutes($connection->hold_minutes)))
+            ->sortBy(fn (MonitorAlert $a) => count($this->ancestors($a->asset)));
+
+        foreach ($ready() as $alert) {
+            if ($ticket = $this->existingTicket($alert)) {
+                $this->join($alert, $ticket);
+            }
+        }
+
+        $this->openMassOutage($connection, $waiting->where('ticket_id', null), $ready()->first());
+
+        foreach ($ready() as $alert) {
+            // Checked again: a ticket opened a moment ago may be for this device or its parent.
+            if ($ticket = $this->existingTicket($alert)) {
+                $this->join($alert, $ticket);
+            } else {
+                $this->createTicket(collect([$alert]));
+            }
+        }
+    }
+
+    private function openMassOutage(LibrenmsConnection $connection, Collection $waiting, ?MonitorAlert $first): void
+    {
+        if (! $first) {
+            return;
+        }
+
+        $start = $waiting->min('raised_at');
+        $together = $waiting->filter(fn (MonitorAlert $a) => $a->raised_at->lte($start->copy()->addMinutes(self::MASS_MINUTES)));
+
+        if ($together->unique('device_id')->count() >= max(2, $connection->mass_outage_devices)) {
+            $this->createTicket($together->values());
+        }
+    }
+
+    private function existingTicket(MonitorAlert $alert): ?Ticket
+    {
+        // Flapping: the same alert already had a ticket that is open or only just resolved.
+        $previous = MonitorAlert::query()
+            ->where($alert->only(['librenms_connection_id', 'device_id', 'rule_id']))
+            ->whereNotNull('ticket_id')->latest('id')->first()?->ticket;
+
+        if ($previous && ($previous->status->isActive() || $previous->resolved_at?->gte(now()->subDay()))) {
+            return $previous;
+        }
+
+        $active = fn (): Builder => Ticket::query()->active()->where('telco_id', $alert->telco_id)->where('source', TicketSource::LibreNms);
+
+        // The same device, or a parent device that is down, already has a ticket.
+        $family = [$alert->asset_id, ...$this->ancestors($alert->asset)];
+        $ticket = $active()
+            ->whereHas('alerts', fn (Builder $q) => $q->whereNotNull('open_key')->whereIn('asset_id', $family))
+            ->oldest('id')->first();
+
+        // A mass outage still unfolding.
+        return $ticket ?? $active()->where('answers->mass_outage', true)
+            ->where('created_at', '>=', now()->subMinutes(30))
+            ->whereHas('alerts', fn (Builder $q) => $q->whereNotNull('open_key'))
+            ->latest('id')->first();
+    }
+
+    private function join(MonitorAlert $alert, Ticket $ticket): void
+    {
+        $alert->update(['ticket_id' => $ticket->id]);
+
+        // Staff already decided this one isn't ours; keep it linked but closed.
+        if ($ticket->close_reason === CloseReason::OutOfScope) {
+            return;
+        }
+
+        $this->post($ticket, "LibreNMS: new alert\n".$this->describe(collect([$alert])));
+
+        if (! $ticket->status->isActive()) {
+            $this->tickets->changeStatus($ticket, TicketStatus::Open, null);
+        }
+    }
+
+    /** @param  Collection<int, MonitorAlert>  $alerts */
+    private function createTicket(Collection $alerts, ?User $actor = null): Ticket
+    {
+        $first = $alerts->first();
+        $devices = $alerts->unique('device_id')->count();
+        $mass = $devices > 1;
+        $device = $first->asset?->name ?? "Device {$first->device_id}";
+
+        $ticket = $this->tickets->create([
+            'telco_id' => $first->telco_id,
+            'issue_type_id' => $this->issueTypeFor($first->asset, $mass)?->id,
+            'asset_id' => $mass ? null : $first->asset_id,
+            'site_id' => $mass ? null : $first->asset?->site_id,
+            'severity' => match (true) {
+                $mass => Severity::S1,
+                $first->severity === 'critical' => Severity::S2,
+                default => Severity::S3,
+            },
+            'subject' => mb_substr($mass ? "Possible outage: {$devices} devices down" : "{$device}: {$first->rule_name}", 0, 255),
+            'description' => "LibreNMS raised:\n".$this->describe($alerts),
+            'answers' => $mass ? ['mass_outage' => true] : null,
+        ], TicketSource::LibreNms, $actor);
+
+        $alerts->each->update(['ticket_id' => $ticket->id]);
+
+        return $ticket;
+    }
+
+    private function resolveRecovered(LibrenmsConnection $connection): void
+    {
+        Ticket::query()->active()
+            ->where('telco_id', $connection->telco_id)
+            ->where('source', TicketSource::LibreNms)
+            ->whereHas('alerts')
+            ->whereDoesntHave('alerts', fn (Builder $q) => $q
+                ->whereNotNull('open_key')
+                ->orWhere('cleared_at', '>', now()->subMinutes($connection->recovery_minutes)))
+            // Once a person has touched it, a person decides when it is done.
+            ->whereDoesntHave('messages', fn (Builder $q) => $q->whereNotNull('user_id'))
+            ->whereDoesntHave('events', fn (Builder $q) => $q->whereNotNull('user_id'))
+            ->get()
+            ->each(fn (Ticket $t) => $this->tickets->changeStatus($t, TicketStatus::Resolved, null, CloseReason::Recovered));
+    }
+
+    private function post(Ticket $ticket, string $body): void
+    {
+        $this->tickets->reply($ticket, null, $body, false, TicketSource::LibreNms);
+    }
+
+    /** @param  Collection<int, MonitorAlert>  $alerts */
+    private function describe(Collection $alerts): string
+    {
+        return $alerts->map(fn (MonitorAlert $a) => '• '.collect([
+            $a->asset?->name ?? "Device {$a->device_id}",
+            $a->asset?->ip ? "({$a->asset->ip})" : null,
+        ])->filter()->implode(' ').": {$a->rule_name}")->implode("\n");
+    }
+
+    private function issueTypeFor(?Asset $asset, bool $mass): ?IssueType
+    {
+        $mikrotik = in_array($asset?->os, ['routeros', 'swos'], true);
+
+        return IssueType::where('is_active', true)->where('in_scope', true)
+            ->where('slug', $mass || $mikrotik ? 'mikrotik' : 'vm-server')->first();
+    }
+
+    /** @return list<int> nearest first */
+    private function ancestors(?Asset $asset): array
+    {
+        $ids = [];
+
+        while ($asset?->parent_id && ! in_array($asset->parent_id, $ids, true) && count($ids) < 20) {
+            $ids[] = $asset->parent_id;
+            $asset = $asset->parent;
+        }
+
+        return $ids;
+    }
+}

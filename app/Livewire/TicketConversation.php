@@ -1,0 +1,322 @@
+<?php
+
+namespace App\Livewire;
+
+use App\Enums\TicketSource;
+use App\Enums\TicketStatus;
+use App\Events\TicketSeen;
+use App\Filament\Support\Attachments;
+use App\Filament\Support\IssueQuestions;
+use App\Models\CannedReply;
+use App\Models\Ticket;
+use App\Models\TicketEvent;
+use App\Models\TicketMessage;
+use App\Models\TicketRead;
+use App\Models\User;
+use App\Services\Tickets\TicketService;
+use Filament\Actions\Concerns\InteractsWithActions;
+use Filament\Actions\Contracts\HasActions;
+use Filament\Forms\Components\Textarea;
+use Filament\Notifications\Notification;
+use Filament\Schemas\Concerns\InteractsWithSchemas;
+use Filament\Schemas\Contracts\HasSchemas;
+use Filament\Schemas\Schema;
+use Illuminate\Contracts\View\View;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Str;
+use Livewire\Attributes\Locked;
+use Livewire\Attributes\On;
+use Livewire\Component;
+
+/** The thread and reply box, shared by staff and telcos. Model scopes decide what each can see. */
+class TicketConversation extends Component implements HasActions, HasSchemas
+{
+    use InteractsWithActions;
+    use InteractsWithSchemas;
+
+    /** A longer pause than this shows the name and time again. */
+    private const PAUSE_MINUTES = 5;
+
+    #[Locked]
+    public int $ticketId;
+
+    public ?array $data = [];
+
+    /** What the screen shows now, so it is only redrawn when that changes. */
+    #[Locked]
+    public string $drawn = '';
+
+    public function mount(Ticket $record): void
+    {
+        $this->ticketId = $record->id;
+        $this->ticket();
+        $this->markAlertsRead();
+        $this->form->fill();
+    }
+
+    public function form(Schema $schema): Schema
+    {
+        return $schema->statePath('data')->components([
+            Attachments::field()->hiddenLabel()->imagePreviewHeight('120')->helperText(null)->extraFieldWrapperAttributes(['class' => 'wt-attach']),
+            Textarea::make('body')->hiddenLabel()->placeholder('Write a reply')->rows(1)->autosize()->maxLength(20000)
+                ->requiredWithout('attachments')->validationMessages(['required_without' => 'Write a message first.'])
+                ->extraInputAttributes(['x-on:paste' => 'paste($event)', 'x-on:keydown.enter' => 'enter($event)']),
+        ]);
+    }
+
+    public function send(bool $internal = false): void
+    {
+        $ticket = $this->ticket();
+        Gate::authorize('reply', $ticket);
+        $user = auth()->user();
+        $data = $this->form->getState();
+
+        $message = app(TicketService::class)->reply(
+            $ticket, $user, $data['body'] ?? 'Sent a file.', $internal,
+            $user->isStaff() ? TicketSource::Staff : TicketSource::Portal,
+            Attachments::from($data),
+        );
+
+        $this->form->fill();
+
+        if ($message->ticket_id !== $ticket->id) {
+            Notification::make()->success()->title('This ticket was closed a while ago, so we opened a new one for you.')->send();
+            $this->redirect(url(($user->isStaff() ? '/admin' : '/portal')."/tickets/{$message->ticket_id}"));
+
+            return;
+        }
+
+        $this->dispatch('message-sent');
+        $this->dispatch('ticket-updated');
+    }
+
+    public function insertReply(int $id): void
+    {
+        abort_unless(auth()->user()->isStaff(), 403);
+        $this->resetErrorBag();
+        $this->data['body'] = trim(($this->data['body'] ?? '')."\n".CannedReply::findOrFail($id)->body);
+    }
+
+    /** Checks for anything missed while the live connection was down. */
+    public function check(): void
+    {
+        $ticket = $this->thread();
+        $now = $this->version($ticket);
+
+        if ($now === $this->drawn) {
+            $this->skipRender();
+        } elseif (Str::before($now, '|') !== Str::before($this->drawn, '|')) {
+            $this->dispatch('ticket-updated');
+        }
+    }
+
+    /** The messages are on their screen. */
+    public function seen(): void
+    {
+        $this->skipRender();
+        $ticket = $this->thread();
+        $user = auth()->user();
+        $already = $ticket->reads->where('user_id', $user->id)->pluck('message_id');
+        // Nobody needs telling that they read their own words.
+        $new = $ticket->messages->where('user_id', '!=', $user->id)->whereNotIn('id', $already);
+        $isFirst = $this->reporterId($ticket) !== $user->id && ! $already->contains(0);
+
+        TicketRead::insertOrIgnore($new->pluck('id')->when($isFirst, fn ($ids) => $ids->push(0))
+            ->map(fn (int $id) => ['ticket_id' => $ticket->id, 'user_id' => $user->id, 'message_id' => $id, 'read_at' => now()])->values()->all());
+
+        if ($isFirst || $new->isNotEmpty()) {
+            TicketSeen::dispatch($ticket->id, ! $isFirst && $new->every->is_internal);
+        }
+    }
+
+    /** Redraws the history when the surrounding page changes the ticket. */
+    #[On('ticket-changed')]
+    public function refreshThread(): void {}
+
+    /** Someone else wrote or changed something. */
+    public function live(): void
+    {
+        $this->dispatch('ticket-updated');
+    }
+
+    public function render(): View
+    {
+        $ticket = $this->thread()->loadMissing(['issueType', 'mergedInto', 'attachments', 'messages.attachments', 'events.user']);
+        $this->drawn = $this->version($ticket);
+        $receipts = $this->receipts($ticket);
+
+        return view('livewire.ticket-conversation', [
+            'ticket' => $ticket,
+            'timeline' => $this->timeline($ticket, $receipts),
+            'receipt' => $receipts[0] ?? null,
+            'people' => $this->people($ticket),
+            'answers' => IssueQuestions::answered($ticket->issueType, $ticket->answers),
+            'files' => $ticket->attachments->whereNull('ticket_message_id'),
+            'reportedBy' => $ticket->requester?->name ?? $ticket->contact_name ?? $ticket->createdBy?->name ?? 'LibreNMS',
+            'staff' => $staff = auth()->user()->isStaff(),
+            'replies' => $staff ? CannedReply::orderBy('title')->pluck('title', 'id') : collect(),
+            'channel' => "ticket.{$ticket->id}".($staff ? '.staff' : ''),
+        ]);
+    }
+
+    private function ticket(): Ticket
+    {
+        $ticket = Ticket::findOrFail($this->ticketId);
+        Gate::authorize('view', $ticket);
+
+        return $ticket;
+    }
+
+    /** The ticket with what decides whether the screen is out of date. */
+    private function thread(): Ticket
+    {
+        return $this->ticket()->load(['requester', 'createdBy', 'assignee', 'reads.user',
+            // Ordered by ID so messages saved in the same second stay in sequence.
+            'messages' => fn ($q) => $q->with('user')->orderBy('id'),
+            'events' => fn ($q) => $q->orderBy('id')]);
+    }
+
+    /** Changes to the ticket, then who has seen it and who is around. */
+    private function version(Ticket $ticket): string
+    {
+        return implode(',', [$ticket->messages->max('id'), $ticket->events->max('id'), $ticket->updated_at?->timestamp])
+            .'|'.md5(json_encode([$this->receipts($ticket), $this->people($ticket)]));
+    }
+
+    private function reporterId(Ticket $ticket): ?int
+    {
+        return $ticket->requester_id ?? $ticket->created_by_id;
+    }
+
+    /** Are these the words of the reader's own side? */
+    private function isOurs(?User $author): bool
+    {
+        return $author !== null && $author->isStaff() === auth()->user()->isStaff();
+    }
+
+    /**
+     * Who has read our messages, each person shown once, at the newest one they read.
+     *
+     * @return array<int, string> by message ID
+     */
+    private function receipts(Ticket $ticket): array
+    {
+        $ours = $ticket->messages->filter(fn (TicketMessage $m) => $this->isOurs($m->user))->keyBy('id');
+        $ids = $ours->keys()->when($this->isOurs($ticket->requester ?? $ticket->createdBy), fn ($ids) => $ids->prepend(0))->values();
+
+        if ($ids->isEmpty()) {
+            return [];
+        }
+
+        $readers = $ticket->reads->whereIn('message_id', $ids)
+            // Notes are only for colleagues; everything else is for the other side.
+            ->filter(fn (TicketRead $read) => $read->user && $this->isOurs($read->user) === (bool) ($ours[$read->message_id]->is_internal ?? false))
+            ->sortByDesc('message_id')->unique('user_id')->groupBy('message_id')
+            ->map(fn ($reads) => 'Seen by '.$reads->sortBy('read_at')->map(fn (TicketRead $read) => $read->user->name.', '.$this->when($read->read_at))->implode(' · '));
+
+        // Notes aren't sent to anyone.
+        $sent = $ids->reject(fn (int $id) => $ours[$id]->is_internal ?? false)->last();
+
+        return $readers->all() + ($sent === null ? [] : [$sent => 'Sent']);
+    }
+
+    private function when(Carbon $time): string
+    {
+        $time = $time->timezone(config('app.display_timezone'));
+
+        return $time->format($time->isToday() ? 'g:i A' : 'M j, g:i A');
+    }
+
+    /**
+     * Everyone else in the conversation, and whether they are here now.
+     *
+     * @return list<array{name: string, isOnline: bool, note: ?string}>
+     */
+    private function people(Ticket $ticket): array
+    {
+        return collect([$ticket->requester, $ticket->assignee])->concat($ticket->messages->pluck('user'))->filter()
+            ->unique('id')->reject(fn (User $user) => $user->id === auth()->id() || $user->trashed() || ! $user->is_active)->take(6)
+            ->map(fn (User $user) => [
+                'name' => $user->name,
+                'isOnline' => $isOnline = $user->isOnline(),
+                'note' => match (true) {
+                    $isOnline => 'Online',
+                    // Companies see whether we are here, not when each of us was last working.
+                    ! auth()->user()->isStaff() && $user->isStaff() => 'Offline',
+                    default => $user->last_seen_at ? 'Active '.$user->last_seen_at->diffForHumans() : 'Not here yet',
+                },
+            ])->values()->all();
+    }
+
+    /** Adds day headings, and shows who is speaking only when that changes. @param array<int, string> $receipts @return list<array<string, mixed>> */
+    private function timeline(Ticket $ticket, array $receipts): array
+    {
+        $items = $ticket->messages->map($this->message(...))->toBase()
+            ->concat($ticket->events->where('type', '!=', 'created')->map(fn (TicketEvent $e) => ['key' => "e{$e->id}", 'at' => $e->created_at, 'event' => $this->describe($e)])->toBase())
+            ->sortBy('at');
+        $rows = [];
+        $day = $previous = null;
+
+        foreach ($items as $item) {
+            $at = $item['at']->timezone(config('app.display_timezone'));
+
+            if ($day !== $at->toDateString()) {
+                $day = $at->toDateString();
+                $rows[] = ['key' => "d{$day}", 'day' => $at->isToday() ? 'Today' : ($at->isYesterday() ? 'Yesterday' : $at->format('l, M j, Y'))];
+                $previous = null;
+            }
+
+            $speaker = isset($item['event']) ? null : [$item['name'], $item['ours'], $item['internal']];
+            $isSameSpeaker = $speaker && $previous && $previous['speaker'] === $speaker && $previous['at']->diffInMinutes($at) < self::PAUSE_MINUTES;
+            $rows[] = [...$item, 'at' => $at, 'starts' => ! $isSameSpeaker, 'receipt' => $receipts[$item['id'] ?? ''] ?? null];
+            $previous = ['speaker' => $speaker, 'at' => $at];
+        }
+
+        return $rows;
+    }
+
+    /** @return array<string, mixed> */
+    private function message(TicketMessage $message): array
+    {
+        $author = $message->user;
+
+        return [
+            'id' => $message->id, 'key' => "m{$message->id}", 'at' => $message->created_at,
+            'ours' => $this->isOurs($author),
+            'name' => $author?->name ?? TicketSource::tryFrom($message->channel)?->getLabel() ?? 'System',
+            'body' => $message->body, 'internal' => $message->is_internal, 'files' => $message->attachments,
+        ];
+    }
+
+    /** Reading the ticket clears the alerts about it. */
+    private function markAlertsRead(): void
+    {
+        $path = (auth()->user()->isStaff() ? '/admin' : '/portal')."/tickets/{$this->ticketId}";
+
+        auth()->user()->unreadNotifications()->limit(200)->get()
+            ->filter(fn ($n) => parse_url($n->data['actions'][0]['url'] ?? '', PHP_URL_PATH) === $path)->each->markAsRead();
+    }
+
+    private function statusLabel(string $value): string
+    {
+        $status = TicketStatus::tryFrom($value);
+
+        return (auth()->user()->isStaff() ? $status?->getLabel() : $status?->portalLabel()) ?? 'unknown';
+    }
+
+    private function describe(TicketEvent $event): string
+    {
+        $who = $event->user?->name ?? 'System';
+        $data = $event->data ?? [];
+
+        return match ($event->type) {
+            'status_changed' => "{$who} changed the status to ".$this->statusLabel($data['to'] ?? ''),
+            'assigned' => empty($data['to']) ? "{$who} unassigned this ticket" : (empty($data['auto']) ? "{$who} assigned this to {$data['to']}" : "Automatically assigned to {$data['to']}"),
+            'merged' => "{$who} merged {$data['from']} into this ticket",
+            'rated' => "{$who} rated our help ".($data['stars'] ?? '?').' of 5',
+            'details_changed' => "{$who} updated the details",
+            default => "{$who}: ".str($event->type)->headline(),
+        };
+    }
+}

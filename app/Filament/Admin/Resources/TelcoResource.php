@@ -1,0 +1,154 @@
+<?php
+
+namespace App\Filament\Admin\Resources;
+
+use App\Enums\Role;
+use App\Enums\Severity;
+use App\Filament\Admin\Resources\TelcoResource\Pages;
+use App\Filament\Admin\Resources\TelcoResource\RelationManagers as RM;
+use App\Livewire\AiHelp;
+use App\Models\Telco;
+use App\Models\Ticket;
+use App\Models\User;
+use App\Services\Ai\Assistant;
+use Filament\Forms\Components\FileUpload;
+use Filament\Forms\Components\Repeater;
+use Filament\Forms\Components\Select;
+use Filament\Forms\Components\Textarea;
+use Filament\Forms\Components\TextInput;
+use Filament\Infolists\Components\TextEntry;
+use Filament\Resources\Resource;
+use Filament\Schemas\Components\Group;
+use Filament\Schemas\Components\Livewire;
+use Filament\Schemas\Components\Section;
+use Filament\Schemas\Components\View;
+use Filament\Schemas\Schema;
+use Filament\Tables\Columns\ImageColumn;
+use Filament\Tables\Columns\TextColumn;
+use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Builder;
+
+class TelcoResource extends Resource
+{
+    protected static ?string $model = Telco::class;
+
+    protected static ?string $modelLabel = 'company';
+
+    protected static ?string $pluralModelLabel = 'companies';
+
+    protected static ?string $slug = 'companies';
+
+    protected static string|\BackedEnum|null $navigationIcon = 'heroicon-o-building-office-2';
+
+    protected static string|\UnitEnum|null $navigationGroup = 'Companies';
+
+    protected static ?int $navigationSort = 1;
+
+    protected static ?string $recordTitleAttribute = 'name';
+
+    public static function form(Schema $schema): Schema
+    {
+        return $schema->columns(1)->components([
+            Section::make('Company')->columns(2)->schema([
+                TextInput::make('name')->required()->maxLength(255),
+                TextInput::make('code')->label('Short code')->required()->alphaDash()->maxLength(12)->unique(ignoreRecord: true),
+                Select::make('account_manager_id')->label('Account manager')->searchable()
+                    ->options(fn () => User::whereNull('telco_id')->whereIn('role', Role::staff())->orderBy('name')->pluck('name', 'id')),
+                FileUpload::make('logo_path')->label('Company logo')->disk('public')->directory('company-logos')->visibility('public')
+                    // No SVG: it can carry scripts.
+                    ->acceptedFileTypes(['image/png', 'image/jpeg', 'image/webp'])->maxSize(1024)
+                    ->automaticallyResizeImagesMode('contain')->automaticallyResizeImagesToWidth('600')->automaticallyResizeImagesToHeight('600')->imageResizeUpscale(false)
+                    ->helperText('PNG, JPG or WebP. Their staff see it in the portal.'),
+            ]),
+            Section::make('Network')->columns(2)->schema([
+                TextInput::make('asn')->label('ASN')->maxLength(20),
+                TextInput::make('technology')->placeholder('FTTH, wireless')->maxLength(255),
+                TextInput::make('subscriber_count')->numeric()->minValue(0),
+                Textarea::make('coverage_areas')->rows(2)->maxLength(2000),
+                Repeater::make('upstreams')->label('Upstream providers')->columns(2)->columnSpanFull()->defaultItems(0)->schema([
+                    TextInput::make('name')->required(),
+                    TextInput::make('hotline'),
+                ]),
+            ]),
+        ]);
+    }
+
+    public static function infolist(Schema $schema): Schema
+    {
+        $active = fn (Telco $record) => Ticket::active()->where('telco_id', $record->id);
+
+        return $schema->columns(['default' => 1, 'lg' => 3])->components([
+            View::make('filament.warnings')->columnSpanFull(),
+            Group::make([
+                Section::make('Right now')->columns(['default' => 2, 'md' => 4])->schema([
+                    TextEntry::make('open')->label('Open tickets')->state(fn (Telco $record) => $active($record)->count()),
+                    TextEntry::make('urgent')->label('Urgent')->state(fn (Telco $record) => $active($record)->whereIn('severity', [Severity::S1, Severity::S2])->count()),
+                    TextEntry::make('alerts')->label('Open alerts')->state(fn (Telco $record) => $record->monitorAlerts()->whereNotNull('open_key')->count()),
+                    TextEntry::make('monitoring')->label('LibreNMS')->badge()
+                        ->state(fn (Telco $record) => self::monitoring($record)[0])->color(fn (Telco $record) => self::monitoring($record)[1])
+                        ->tooltip(fn (Telco $record) => $record->librenmsConnection?->last_error),
+                    TextEntry::make('repeat')->label('Most reported devices, last 30 days')->columnSpanFull()->placeholder('None')
+                        ->state(fn (Telco $record) => Ticket::where('telco_id', $record->id)->where('created_at', '>=', now()->subDays(30))->whereNotNull('asset_id')
+                            ->selectRaw('asset_id, count(*) as total')->groupBy('asset_id')->havingRaw('count(*) > 1')->orderByDesc('total')->limit(3)->with('asset')->get()
+                            ->map(fn (Ticket $t) => "{$t->asset?->name} ({$t->total})")->all())->badge()->color('gray'),
+                ]),
+                Section::make('Do any devices have a problem?')->visible(fn (Telco $record) => Assistant::enabled() && $record->is_active && $record->assets()->whereNull('archived_at')->exists())
+                    ->schema([Livewire::make(AiHelp::class)->key('ai')]),
+                Section::make('Network')->columns(2)->schema([
+                    TextEntry::make('asn')->label('ASN')->placeholder('Not set'),
+                    TextEntry::make('technology')->placeholder('Not set'),
+                    TextEntry::make('subscriber_count')->label('Subscribers')->numeric()->placeholder('Not set'),
+                    TextEntry::make('accountManager.name')->label('Account manager')->placeholder('Not set'),
+                    TextEntry::make('coverage_areas')->placeholder('Not set'),
+                    TextEntry::make('upstream_list')->label('Upstream providers')->placeholder('Not set')->listWithLineBreaks()
+                        ->state(fn (Telco $record) => collect($record->upstreams)->map(fn ($u) => trim(($u['name'] ?? '').' '.($u['hotline'] ?? '')))->filter()->all()),
+                ]),
+            ])->columnSpan(['lg' => 2]),
+            Section::make('Who to call')->schema([View::make('filament.contacts')])->columnSpan(['lg' => 1]),
+        ]);
+    }
+
+    /** @return array{string, string} */
+    private static function monitoring(Telco $telco): array
+    {
+        $c = $telco->librenmsConnection;
+
+        return match (true) {
+            ! $c => ['Not connected', 'gray'],
+            ! $c->is_enabled => ['Off', 'gray'],
+            $c->failing_since !== null => ['Not reachable', 'danger'],
+            $c->last_success_at !== null => ['Connected', 'success'],
+            default => ['Waiting for first check', 'warning'],
+        };
+    }
+
+    public static function table(Table $table): Table
+    {
+        return $table->defaultSort('name')->columns([
+            ImageColumn::make('logo_path')->label('')->disk('public')->visibility('public')->imageHeight(32)->extraImgAttributes(['style' => 'object-fit:contain']),
+            TextColumn::make('name')->searchable()->sortable(),
+            TextColumn::make('code')->badge()->color('gray')->searchable(),
+            TextColumn::make('open_count')->label('Open tickets')->counts(['tickets as open_count' => fn (Builder $q) => $q->active()])->sortable(),
+            TextColumn::make('accountManager.name')->label('Account manager')->placeholder('Not set'),
+        ]);
+    }
+
+    public static function getRelations(): array
+    {
+        return [
+            RM\NotesRelationManager::class, RM\ContactsRelationManager::class, RM\ContractsRelationManager::class,
+            RM\MaintenanceWindowsRelationManager::class, RM\AssetsRelationManager::class, RM\TicketsRelationManager::class,
+            RM\HistoryRelationManager::class, 'payments' => RM\TransactionsRelationManager::class,
+        ];
+    }
+
+    public static function getPages(): array
+    {
+        return [
+            'index' => Pages\ListTelcos::route('/'),
+            'create' => Pages\CreateTelco::route('/create'),
+            'view' => Pages\ViewTelco::route('/{record}'),
+            'edit' => Pages\EditTelco::route('/{record}/edit'),
+        ];
+    }
+}

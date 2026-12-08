@@ -1,0 +1,43 @@
+<?php
+
+namespace App\Filament\Admin\Resources;
+
+use App\Filament\Admin\Resources\HolidayResource\Pages;
+use App\Models\Holiday;
+use Filament\Actions\DeleteAction;
+use Filament\Actions\EditAction;
+use Filament\Forms\Components\DatePicker;
+use Filament\Forms\Components\TextInput;
+use Filament\Resources\Resource;
+use Filament\Schemas\Schema;
+use Filament\Tables\Columns\TextColumn;
+use Filament\Tables\Table;
+
+class HolidayResource extends Resource
+{
+    protected static ?string $model = Holiday::class;
+
+    protected static string|\BackedEnum|null $navigationIcon = 'heroicon-o-calendar-days';
+
+    protected static string|\UnitEnum|null $navigationGroup = 'Settings';
+
+    public static function form(Schema $schema): Schema
+    {
+        return $schema->components([
+            DatePicker::make('date')->required()->unique(ignoreRecord: true),
+            TextInput::make('name')->required()->maxLength(255),
+        ]);
+    }
+
+    public static function table(Table $table): Table
+    {
+        return $table->defaultSort('date')
+            ->columns([TextColumn::make('date')->date()->sortable(), TextColumn::make('name')])
+            ->recordActions([EditAction::make(), DeleteAction::make()]);
+    }
+
+    public static function getPages(): array
+    {
+        return ['index' => Pages\ManageHolidays::route('/')];
+    }
+}

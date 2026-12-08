@@ -1,0 +1,32 @@
+{
+	email {$ACME_EMAIL}
+}
+
+{$DOMAIN} {
+	root * /app/public
+	encode zstd gzip
+	request_body {
+		max_size 130MB
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Frame-Options SAMEORIGIN
+		X-Content-Type-Options nosniff
+		Referrer-Policy same-origin
+		-Server
+	}
+
+	@hidden {
+		path */.* *.php
+		not path /index.php /.well-known/*
+	}
+	respond @hidden 404
+
+	# Live messages.
+	reverse_proxy /app/* live:8080
+
+	php_fastcgi app:9000 {
+		read_timeout 120s
+	}
+	file_server
+}

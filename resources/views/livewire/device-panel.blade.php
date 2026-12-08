@@ -1,0 +1,28 @@
+<div style="font-size:.875rem;display:grid;gap:.35rem;overflow-wrap:anywhere">
+    @if ($asset)
+        <div><strong>{{ $asset->name }}</strong>
+            @if ($asset->is_up !== null)
+                <x-filament::badge :color="$asset->is_up ? 'success' : 'danger'" style="display:inline-flex">{{ $asset->is_up ? 'Up' : 'Down' }} at last sync</x-filament::badge>
+            @endif
+        </div>
+        @foreach (['IP' => $asset->ip, 'Model' => $asset->hardware, 'Version' => trim($asset->os.' '.$asset->version), 'Site' => $asset->site?->name, 'Notes' => $asset->notes] as $label => $value)
+            @if (filled($value))<div><span style="opacity:.7">{{ $label }}:</span> {{ $value }}</div>@endif
+        @endforeach
+        @if ($live)
+            @foreach ($live['availability'] as $a)
+                @if (isset($a['duration'], $a['availability_perc']))
+                    <div><span style="opacity:.7">Uptime, last {{ \Carbon\CarbonInterval::seconds((int) $a['duration'])->cascade()->forHumans(['parts' => 1]) }}:</span> {{ round((float) $a['availability_perc'], 2) }}%</div>
+                @endif
+            @endforeach
+            @foreach ($live['outages'] as $o)
+                <div><span style="opacity:.7">Outage:</span> {{ \Illuminate\Support\Carbon::createFromTimestamp((int) ($o['going_down'] ?? 0), $timezone)->format('M j, g:i A') }}
+                    {{ empty($o['up_again']) ? '(still down)' : 'to '.\Illuminate\Support\Carbon::createFromTimestamp((int) $o['up_again'], $timezone)->format('M j, g:i A') }}</div>
+            @endforeach
+        @elseif ($asset->connection)
+            <div style="opacity:.7">Live details aren't available from LibreNMS right now.</div>
+        @endif
+        @if ($asset->connection && $asset->librenms_device_id)
+            <a href="{{ rtrim($asset->connection->base_url, '/') }}/device/{{ $asset->librenms_device_id }}" target="_blank" rel="noopener noreferrer" style="text-decoration:underline">Open in LibreNMS</a>
+        @endif
+    @endif
+</div>

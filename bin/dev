@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Runs the web server, background jobs, live messages and scheduler together. Ctrl+C stops them all.
+cd "$(dirname "$0")/.." || exit 1
+trap 'kill 0' EXIT INT TERM
+PORT="${PORT:-8000}"
+php artisan queue:listen --queue=alerts,default --sleep=2 --timeout=90 &
+# Alerts get their own worker, so a slow LibreNMS server never holds up a message.
+php artisan queue:listen --queue=alerts --sleep=1 --timeout=30 &
+grep -q '^BROADCAST_CONNECTION=reverb' .env && php artisan reverb:start > /dev/null &
+php artisan schedule:work > /dev/null &
+echo "Staff:   http://localhost:$PORT/admin"
+echo "Portal:  http://localhost:$PORT/portal"
+# PHP's default 2 MB upload limit is too small for phone photos.
+cd public && PHP_CLI_SERVER_WORKERS=4 php -d upload_max_filesize=12M -d post_max_size=130M \
+    -S "localhost:$PORT" ../vendor/laravel/framework/src/Illuminate/Foundation/resources/server.php

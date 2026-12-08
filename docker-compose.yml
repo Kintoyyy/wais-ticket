@@ -1,0 +1,84 @@
+# Start and update it with ./deploy.sh, which fills in .env the first time.
+name: wais-ticket
+
+x-app: &app
+  image: wais-ticket-app
+  restart: unless-stopped
+  init: true
+  volumes:
+    - ./.env:/app/.env:ro
+    - ./backups:/backups
+    - uploads:/app/storage/app
+  depends_on:
+    db:
+      condition: service_healthy
+  logging: &logging
+    driver: json-file
+    options: { max-size: 10m, max-file: "5" }
+
+services:
+  # The site itself, with a free HTTPS certificate that renews by itself.
+  web:
+    image: wais-ticket-web
+    build: { context: ., target: web }
+    restart: unless-stopped
+    ports: ["80:80", "443:443", "443:443/udp"]
+    environment:
+      DOMAIN: ${DOMAIN:?Run ./deploy.sh}
+      ACME_EMAIL: ${ACME_EMAIL:?Run ./deploy.sh}
+    volumes:
+      - certificates:/data
+      - caddy-config:/config
+    depends_on: [app, live]
+    logging: *logging
+
+  app:
+    <<: *app
+    build: { context: ., target: app }
+
+  # Email, LibreNMS and other background work.
+  queue:
+    <<: *app
+    command: php artisan queue:work --queue=alerts,default --sleep=2 --timeout=88 --max-time=3600
+    stop_grace_period: 95s
+
+  # Alerts get their own worker, so a slow LibreNMS server never holds up a message.
+  alerts:
+    <<: *app
+    command: php artisan queue:work --queue=alerts --sleep=1 --timeout=30 --max-time=3600
+    stop_grace_period: 35s
+
+  # Everything on a timer: checking mail and alerts, backups, reports.
+  scheduler:
+    <<: *app
+    command: php artisan schedule:work
+
+  # Live messages.
+  live:
+    <<: *app
+    command: php artisan reverb:start
+
+  db:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: ${DB_DATABASE:?Run ./deploy.sh}
+      MYSQL_USER: ${DB_USERNAME:?Run ./deploy.sh}
+      MYSQL_PASSWORD: ${DB_PASSWORD:?Run ./deploy.sh}
+      MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+    volumes:
+      - database:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "--silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+    stop_grace_period: 60s
+    logging: *logging
+
+volumes:
+  uploads:
+  database:
+  certificates:
+  caddy-config:

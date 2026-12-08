@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Wais Ticket">
+  <rect width="512" height="512" rx="116" fill="#0d9488"/>
+  <g transform="rotate(-8 256 256)">
+    <path fill="#fff" d="M120 148H392a32 32 0 0 1 32 32V220a36 36 0 0 0 0 72V332a32 32 0 0 1-32 32H120a32 32 0 0 1-32-32V292a36 36 0 0 0 0-72V180a32 32 0 0 1 32-32Z"/>
+    <path fill="none" stroke="#0d9488" stroke-width="32" stroke-linecap="round" stroke-linejoin="round" d="M162 218 202 302 242 234 282 302 354 194"/>
+  </g>
+</svg>
