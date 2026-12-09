@@ -41,7 +41,8 @@ return [
             'busy_timeout' => null,
             'journal_mode' => null,
             'synchronous' => null,
-            'transaction_mode' => 'DEFERRED',
+            // Otherwise two things saving at once can fail with "database is locked" instead of taking turns.
+            'transaction_mode' => 'IMMEDIATE',
         ],
 
         'mysql' => [

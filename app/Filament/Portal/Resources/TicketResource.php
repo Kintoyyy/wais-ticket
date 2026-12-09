@@ -7,6 +7,7 @@ use App\Enums\TicketStatus;
 use App\Filament\Admin\Resources\TicketResource as StaffTicketResource;
 use App\Filament\Portal\Resources\TicketResource\Pages;
 use App\Filament\Support\Attachments;
+use App\Filament\Support\Improve;
 use App\Filament\Support\IssueQuestions;
 use App\Livewire\TicketConversation;
 use App\Models\Asset;
@@ -59,7 +60,7 @@ class TicketResource extends Resource
                     ToggleButtons::make('severity')->label('How bad is it?')->required()->inline()
                         ->options(['s1' => 'Everything is down', 's2' => 'Some customers are down', 's3' => 'Slow or unstable', 's4' => 'Just a question or request'])
                         ->colors(['s1' => 'danger', 's2' => 'warning', 's3' => 'info', 's4' => 'gray']),
-                    TextInput::make('subject')->label('Short title')->placeholder('Example: PPPoE users cannot connect')->required()->maxLength(255)->live(onBlur: true),
+                    TextInput::make('subject')->hintActions(Improve::actions())->label('Short title')->placeholder('Example: PPPoE users cannot connect')->required()->maxLength(255)->live(onBlur: true),
                     View::make('filament.similar')
                         ->viewData(fn (Get $get) => ['tickets' => filled($get('subject'))
                             ? app(TicketService::class)->similar(auth()->user()->telco_id, $get('issue_type_id'), $get('asset_id'), $get('subject'))

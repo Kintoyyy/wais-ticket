@@ -137,7 +137,7 @@ class TelcoResource extends Resource
     {
         return [
             RM\NotesRelationManager::class, RM\ContactsRelationManager::class, RM\ContractsRelationManager::class,
-            RM\MaintenanceWindowsRelationManager::class, RM\AssetsRelationManager::class, RM\TicketsRelationManager::class,
+            RM\MaintenanceWindowsRelationManager::class, RM\AssetsRelationManager::class, RM\AlertsRelationManager::class, RM\TicketsRelationManager::class,
             RM\HistoryRelationManager::class, 'payments' => RM\TransactionsRelationManager::class,
         ];
     }

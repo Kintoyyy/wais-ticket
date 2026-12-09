@@ -7,6 +7,7 @@ use App\Enums\Role;
 use App\Enums\Severity;
 use App\Enums\TicketSource;
 use App\Enums\TicketStatus;
+use App\Jobs\CheckPager;
 use App\Models\Asset;
 use App\Models\Escalation;
 use App\Models\IssueType;
@@ -17,8 +18,10 @@ use App\Models\User;
 use App\Notifications\CompanyTicketUpdate;
 use App\Notifications\StaffAlert;
 use App\Notifications\TicketAlert;
+use App\Services\Pager\Pager;
 use App\Services\Support\OnCall;
 use App\Services\Support\SlaClock;
+use Carbon\CarbonInterface;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Arr;
@@ -42,8 +45,6 @@ class TicketService
         'image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/heic', 'image/heif',
         'application/pdf', 'text/plain', 'text/csv', 'application/zip', 'video/mp4',
     ];
-
-    private const REOPEN_DAYS = 7;
 
     private const FIELDS = [
         'telco_id', 'issue_type_id', 'contact_name', 'site_id', 'asset_id', 'type', 'severity', 'subject',
@@ -98,6 +99,10 @@ class TicketService
                 $this->record($ticket, 'assigned', null, ['to' => $assignee->name, 'auto' => true]);
             }
 
+            if ($ticket->severity->isUrgent()) {
+                $this->markUrgent($ticket, $actor);
+            }
+
             $this->notify($this->newTicketRecipients($ticket, $assignee), $ticket, 'new', $actor);
 
             return $ticket;
@@ -121,7 +126,7 @@ class TicketService
         $internal = $internal && ! $fromTelco;
 
         return DB::transaction(function () use ($ticket, $actor, $body, $internal, $channel, $files, $fromTelco): TicketMessage {
-            if ($fromTelco && $ticket->status === TicketStatus::Closed && $ticket->closed_at?->lt(now()->subDays(self::REOPEN_DAYS))) {
+            if ($fromTelco && $ticket->status === TicketStatus::Closed && $ticket->closed_at?->lt(now()->subDays(config('support.tickets.reopen_days')))) {
                 return $this->followUp($ticket, $actor, $body, $channel, $files);
             }
 
@@ -133,6 +138,7 @@ class TicketService
             ]);
             $this->attach($ticket, $message, $files, $actor);
             $ticket->update(['last_activity_at' => now()]);
+            $this->markSeen($ticket, $actor);
 
             if ($fromTelco) {
                 if (! $ticket->status->isActive() || $ticket->status === TicketStatus::WaitingTelco) {
@@ -189,7 +195,14 @@ class TicketService
 
                 // Reopened, so it can be late all over again.
                 Escalation::where('ticket_id', $ticket->id)->where('kind', 'like', 'resolve%')->delete();
+
+                if ($ticket->severity->isUrgent()) {
+                    $this->markUrgent($ticket, $actor);
+                }
             }
+
+            $this->markSeen($ticket, $actor);
+            $this->checkPager($ticket);
 
             if ($status === TicketStatus::Resolved && $actor?->isStaff()) {
                 $this->emailCompany($ticket, 'resolved', $actor);
@@ -216,6 +229,22 @@ class TicketService
             if ($assignee) {
                 $this->notify(collect([$assignee]), $ticket, 'assigned', $actor);
             }
+
+            if ($assignee?->is($actor)) {
+                $this->markSeen($ticket, $actor);
+            }
+        });
+    }
+
+    /** Someone is on it, so our phones stop ringing. */
+    public function acknowledge(Ticket $ticket, User $actor, ?CarbonInterface $at = null): void
+    {
+        $this->authorizeStaff($actor);
+
+        DB::transaction(function () use ($ticket, $actor, $at): void {
+            if ($this->markSeen($ticket, $actor, $at)) {
+                $this->record($ticket, 'acknowledged', $actor);
+            }
         });
     }
 
@@ -229,6 +258,7 @@ class TicketService
         $this->checkBelongsToTelco(Site::class, 'site_id', [...$data, 'telco_id' => $ticket->telco_id]);
 
         DB::transaction(function () use ($ticket, $data, $actor): void {
+            $before = $ticket->severity;
             $ticket->fill($data);
 
             if ($changed = array_keys($ticket->getDirty())) {
@@ -239,6 +269,13 @@ class TicketService
                 if (in_array('severity', $changed, true)) {
                     $this->clock->refresh($ticket);
                     Escalation::where('ticket_id', $ticket->id)->delete();
+
+                    // S1 is worse than S2.
+                    if ($ticket->severity->isUrgent() && $ticket->severity->value < $before->value) {
+                        $this->markUrgent($ticket, $actor);
+                    }
+
+                    $this->checkPager($ticket);
                 }
             }
         });
@@ -357,25 +394,29 @@ class TicketService
     /** @param  array<string, string>  $files */
     private function attach(Ticket $ticket, ?TicketMessage $message, array $files, ?User $actor): void
     {
-        $disk = Storage::disk(self::ATTACHMENT_DISK);
-
         foreach ($files as $path => $name) {
-            $valid = str_starts_with($path, self::ATTACHMENT_DIR.'/') && ! str_contains($path, '..') && $disk->exists($path);
-            $mime = $valid ? $disk->mimeType($path) : null;
-
-            if (! in_array($mime, self::ATTACHMENT_TYPES, true)) {
-                throw ValidationException::withMessages(['attachments' => "{$name} isn't a file type we accept."]);
-            }
-
-            $ticket->attachments()->create([
-                'ticket_message_id' => $message?->id,
-                'user_id' => $actor?->id,
-                'path' => $path,
-                'name' => $name,
-                'mime_type' => $mime,
-                'size' => $disk->size($path),
-            ]);
+            $ticket->attachments()->create(['ticket_message_id' => $message?->id, 'user_id' => $actor?->id, ...self::fileDetails($path, $name)]);
         }
+    }
+
+    /**
+     * Checks an uploaded file, and gives what is recorded about it.
+     *
+     * @return array{path: string, name: string, mime_type: string, size: int}
+     *
+     * @throws ValidationException
+     */
+    public static function fileDetails(string $path, string $name): array
+    {
+        $disk = Storage::disk(self::ATTACHMENT_DISK);
+        $valid = str_starts_with($path, self::ATTACHMENT_DIR.'/') && ! str_contains($path, '..') && $disk->exists($path);
+        $mime = $valid ? $disk->mimeType($path) : null;
+
+        if (! in_array($mime, self::ATTACHMENT_TYPES, true)) {
+            throw ValidationException::withMessages(['attachments' => "{$name} isn't a file type we accept."]);
+        }
+
+        return ['path' => $path, 'name' => $name, 'mime_type' => $mime, 'size' => $disk->size($path)];
     }
 
     /** @param  array<string, mixed>  $data */
@@ -404,6 +445,41 @@ class TicketService
     private function record(Ticket $ticket, string $type, ?User $actor, array $data = []): void
     {
         $ticket->events()->create(['user_id' => $actor?->id, 'type' => $type, 'data' => $data]);
+    }
+
+    /** Starts our phones ringing. */
+    private function markUrgent(Ticket $ticket, ?User $actor): void
+    {
+        $ticket->update(['urgent_since' => now(), 'acknowledged_at' => null, 'acknowledged_by_id' => null]);
+
+        // Whoever would be rung is the one telling us, so they already know.
+        if ($actor && $this->onCall->people()->contains('id', $actor->id)) {
+            $this->markSeen($ticket, $actor);
+        }
+
+        $this->checkPager($ticket);
+    }
+
+    /** Any sign that one of us is working on an urgent ticket counts as acknowledging it. */
+    private function markSeen(Ticket $ticket, ?User $actor, ?CarbonInterface $at = null): bool
+    {
+        // Asked of the database, because two people may do this at once.
+        if (! $actor?->isStaff() || ! Ticket::whereKey($ticket->id)->whereNotNull('urgent_since')->whereNull('acknowledged_at')
+            ->update(['acknowledged_at' => $at ?? now(), 'acknowledged_by_id' => $actor->id])) {
+            return false;
+        }
+
+        $ticket->forceFill(['acknowledged_at' => $at ?? now(), 'acknowledged_by_id' => $actor->id])->syncOriginalAttributes(['acknowledged_at', 'acknowledged_by_id']);
+        $this->checkPager($ticket);
+
+        return true;
+    }
+
+    private function checkPager(Ticket $ticket): void
+    {
+        if (Pager::enabled() && $ticket->urgent_since) {
+            CheckPager::dispatch($ticket->id);
+        }
     }
 
     /** The assignee; supervisors too when nobody could be assigned; supervisors and the team for a total outage. */

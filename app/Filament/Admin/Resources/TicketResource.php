@@ -7,6 +7,7 @@ use App\Enums\TicketSource;
 use App\Enums\TicketStatus;
 use App\Filament\Admin\Resources\TicketResource\Pages;
 use App\Filament\Support\Attachments;
+use App\Filament\Support\Improve;
 use App\Filament\Support\IssueQuestions;
 use App\Livewire\AiHelp;
 use App\Livewire\ConfigHistory;
@@ -19,6 +20,7 @@ use App\Models\Telco;
 use App\Models\Ticket;
 use App\Models\ToolConnection;
 use App\Services\Ai\Assistant;
+use App\Services\Pager\Pager;
 use App\Services\Reports\MonthlyReports;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
@@ -75,7 +77,7 @@ class TicketResource extends Resource
                 Select::make('severity')->options(Severity::class)->placeholder('Use the default for this issue'),
             ]),
             Section::make('Details')->columns(2)->schema([
-                TextInput::make('subject')->required()->maxLength(255)->columnSpanFull(),
+                TextInput::make('subject')->hintActions(Improve::actions())->required()->maxLength(255)->columnSpanFull(),
                 Textarea::make('description')->label('What happened? Paste the chat message here.')->required()->rows(5)->maxLength(20000)->columnSpanFull(),
                 self::deviceSelect(fn (Get $get) => $get('telco_id')),
                 TextInput::make('telco_reference')->label("Company's own reference")->maxLength(255),
@@ -105,6 +107,7 @@ class TicketResource extends Resource
     {
         return $schema->columns(['default' => 1, 'lg' => 3, '2xl' => 4])->components([
             Group::make([
+                View::make('filament.pager')->visible(fn (Ticket $record) => Pager::isWaiting($record)),
                 View::make('filament.warnings')->visible(fn (Ticket $record) => $record->telco->hasWarnings()),
                 Livewire::make(TicketConversation::class)->key('conversation'),
             ])->columnSpan(['lg' => 2, '2xl' => 3]),
@@ -123,6 +126,8 @@ class TicketResource extends Resource
                     TextEntry::make('due')->label(fn (Ticket $record) => $record->first_responded_at ? 'Fix due' : 'Reply due')->since()->dateTimeTooltip()
                         ->state(fn (Ticket $record) => $record->nextDue())->visible(fn (Ticket $record) => $record->nextDue() !== null)
                         ->color(fn (Ticket $record) => $record->nextDue()?->isPast() ? 'danger' : null),
+                    TextEntry::make('acknowledgedBy.name')->label('Acknowledged by')->visible(fn (Ticket $record) => $record->acknowledged_at && $record->pagerCalls()->exists())
+                        ->helperText(fn (Ticket $record) => $record->acknowledged_at?->timezone(config('app.display_timezone'))->format('M j, g:i A')),
                     TextEntry::make('time')->label('Time spent')->state(fn (Ticket $record) => MonthlyReports::duration((int) $record->timeEntries()->sum('minutes')))
                         ->visible(fn (Ticket $record) => $record->timeEntries()->exists()),
                     TextEntry::make('rating')->label('Their rating')->formatStateUsing(fn (int $state) => str_repeat('★', $state).str_repeat('☆', 5 - $state))->visible(fn ($state) => filled($state))

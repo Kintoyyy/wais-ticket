@@ -19,11 +19,6 @@ class CheckSla extends Command
 
     protected $description = 'Warn staff about tickets that are nearly late or late';
 
-    /** An urgent ticket nobody has answered is raised again this often, this many times. */
-    private const REPEAT_MINUTES = 15;
-
-    private const REPEATS = 4;
-
     public function handle(SlaClock $clock, OnCall $onCall): int
     {
         Ticket::active()->where('status', '!=', TicketStatus::WaitingTelco)->with(['assignee', 'telco'])
@@ -54,9 +49,9 @@ class CheckSla extends Command
             if ($times['response_due']->isPast()) {
                 $this->raise($ticket, 'response_late', 'Late: nobody has replied yet', $everyone, true);
 
-                $round = (int) floor($times['response_due']->diffInMinutes(now()) / self::REPEAT_MINUTES);
+                $round = (int) floor($times['response_due']->diffInMinutes(now()) / max(1, config('support.late.repeat_minutes')));
 
-                if ($urgent && $round >= 1 && $round <= self::REPEATS) {
+                if ($urgent && $round >= 1 && $round <= config('support.late.repeats')) {
                     $this->raise($ticket, "response_late_{$round}", 'Still no reply', $everyone, true);
                 }
             } elseif ($times['response_warn']->isPast()) {

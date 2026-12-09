@@ -23,6 +23,8 @@ class Attachments
             ->disk(TicketService::ATTACHMENT_DISK)
             ->directory(TicketService::ATTACHMENT_DIR)
             ->visibility('private')
+            // Otherwise someone could ask for any private file by its path.
+            ->preventFilePathTampering()
             ->storeFileNamesIn('attachment_names')
             // Browsers don't recognize configs and logs as text, so they are named too.
             ->acceptedFileTypes([...TicketService::ATTACHMENT_TYPES, ...array_map(fn (string $type) => ".{$type}", self::TEXT_FILES)])

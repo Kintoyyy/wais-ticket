@@ -3,6 +3,7 @@
 namespace App\Filament\Admin\Resources;
 
 use App\Filament\Admin\Resources\MonitorAlertResource\Pages;
+use App\Filament\Admin\Resources\TelcoResource\RelationManagers\AlertsRelationManager;
 use App\Models\MonitorAlert;
 use App\Services\LibreNms\AlertTicketService;
 use Filament\Actions\Action;
@@ -29,15 +30,16 @@ class MonitorAlertResource extends Resource
     public static function table(Table $table): Table
     {
         return $table
-            ->modifyQueryUsing(fn ($query) => $query->with(['telco', 'asset', 'ticket'])->whereHas('telco', fn ($q) => $q->where('is_active', true)))
+            ->modifyQueryUsing(fn ($query) => $query->with(['telco', 'asset', 'ticket', 'connection'])->whereHas('telco', fn ($q) => $q->where('is_active', true)))
             ->defaultSort('raised_at', 'desc')->poll('30s')
             ->emptyStateHeading('No alerts')->emptyStateDescription('LibreNMS alerts from every connected company appear here.')
             ->columns([
                 TextColumn::make('severity')->badge()->color(fn (string $state) => match ($state) {
                     'critical' => 'danger', 'warning' => 'warning', default => 'gray'
                 }),
-                TextColumn::make('telco.code')->label('Company')->badge()->color('gray'),
-                TextColumn::make('asset.name')->label('Device')->placeholder(fn (MonitorAlert $record) => "Device {$record->device_id}")->searchable(),
+                TextColumn::make('telco.code')->label('Company')->badge()->color('gray')->hiddenOn(AlertsRelationManager::class),
+                TextColumn::make('asset.name')->label('Device')->placeholder(fn (MonitorAlert $record) => "Device {$record->device_id}")->searchable()
+                    ->url(fn (MonitorAlert $record) => $record->asset_id ? AssetResource::getUrl('view', ['record' => $record->asset_id]) : null),
                 TextColumn::make('rule_name')->label('Alert')->wrap()->searchable(),
                 TextColumn::make('raised_at')->label('Since')->since()->dateTimeTooltip()->sortable(),
                 TextColumn::make('cleared_at')->label('Recovered')->since()->placeholder('Still open'),
@@ -47,10 +49,11 @@ class MonitorAlertResource extends Resource
             ->filters([
                 TernaryFilter::make('open')->label('Status')->placeholder('All')->trueLabel('Still open')->falseLabel('Recovered')->default(true)
                     ->queries(true: fn ($q) => $q->whereNotNull('open_key'), false: fn ($q) => $q->whereNull('open_key')),
-                SelectFilter::make('telco_id')->label('Company')->relationship('telco', 'name'),
+                SelectFilter::make('telco_id')->label('Company')->relationship('telco', 'name')->hidden(fn ($livewire) => $livewire instanceof AlertsRelationManager),
                 SelectFilter::make('severity')->options(['critical' => 'Critical', 'warning' => 'Warning', 'ok' => 'OK']),
             ])
             ->recordActions([
+                AssetResource::librenmsAction(),
                 Action::make('ticket')->label('Create ticket')->icon('heroicon-m-plus')
                     ->visible(fn (MonitorAlert $record) => $record->ticket_id === null)
                     ->action(function (MonitorAlert $record, $livewire): void {

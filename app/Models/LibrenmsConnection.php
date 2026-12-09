@@ -40,6 +40,12 @@ class LibrenmsConnection extends Model
         return $this->is_enabled && $this->telco->is_active;
     }
 
+    /** @param  string  $tab  Such as "graphs", "logs" or "alerts". */
+    public function deviceUrl(int $deviceId, string $tab = ''): string
+    {
+        return rtrim(rtrim($this->base_url, '/')."/device/{$deviceId}/{$tab}", '/');
+    }
+
     public function assets(): HasMany
     {
         return $this->hasMany(Asset::class);

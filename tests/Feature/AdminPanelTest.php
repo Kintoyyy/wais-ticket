@@ -51,7 +51,7 @@ beforeEach(function () {
 it('opens every page', function (string $path) {
     $this->get('/admin'.strtr($path, ['{company}' => $this->telco->id, '{issue}' => $this->issue->id, '{ticket}' => $this->ticket->id]))->assertOk();
 })->with(['', '/tickets', '/tickets/create', '/companies', '/companies/create', '/companies/{company}', '/companies/{company}/edit', '/alerts',
-    '/shift-handover', '/issue-types', '/issue-types/create', '/issue-types/{issue}/edit', '/teams', '/teams/create', '/canned-replies', '/canned-replies/create', '/people', '/people/create', '/tickets/{ticket}', '/profile']);
+    '/shift-handover', '/settings/issue-types', '/settings/issue-types/create', '/settings/issue-types/{issue}/edit', '/settings/teams', '/settings/teams/create', '/settings/canned-replies', '/settings/canned-replies/create', '/people', '/people/create', '/tickets/{ticket}', '/profile']);
 
 it('keeps telco users out of the staff panel', function () {
     $this->actingAs(User::factory()->forTelco($this->telco, Role::TelcoManager)->create());
@@ -61,7 +61,7 @@ it('keeps telco users out of the staff panel', function () {
 it('keeps settings away from agents', function () {
     $this->actingAs($this->agent);
     $this->get('/admin/people')->assertForbidden();
-    $this->get('/admin/issue-types/create')->assertForbidden();
+    $this->get('/admin/settings/issue-types/create')->assertForbidden();
     $this->get('/admin/companies/create')->assertForbidden();
     livewire(ViewTelco::class, ['record' => $this->telco->id])->assertActionHidden('librenms');
 });
@@ -167,7 +167,7 @@ it('opens every support page', function (string $page) {
     MonthlyReport::factory()->create();
 
     $this->actingAs($this->admin)->get('/admin/'.str_replace('{outage}', (string) $outage->id, $page))->assertOk();
-})->with(['outages', 'outages/create', 'outages/{outage}', 'email', 'reports', 'on-call', 'response-targets', 'holidays', 'system-check', 'tickets?tab=late']);
+})->with(['outages', 'outages/create', 'outages/{outage}', 'email', 'reports', 'on-call', 'settings/response-targets', 'settings/holidays', 'settings/system-check', 'tickets?tab=late']);
 
 it('repeats an on-call shift each week', function () {
     OnCallShiftResource::createShifts(['user_id' => $this->agent->id, 'starts_at' => '2026-12-07 12:00:00', 'ends_at' => '2026-12-07 22:00:00', 'weeks' => 3]);

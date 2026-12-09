@@ -21,7 +21,7 @@ use Illuminate\Notifications\Notifiable;
 
 // role, telco_id and is_active decide what a person can reach, so they are never mass assignable.
 #[Fillable(['name', 'email', 'password', 'phone', 'telegram_chat_id', 'is_available'])]
-#[Hidden(['password', 'remember_token', 'app_authentication_secret', 'app_authentication_recovery_codes'])]
+#[Hidden(['password', 'remember_token', 'ntfy_topic', 'app_authentication_secret', 'app_authentication_recovery_codes'])]
 class User extends Authenticatable implements FilamentUser, HasAppAuthentication, HasAppAuthenticationRecovery, MustVerifyEmail
 {
     /** @use HasFactory<UserFactory> */
@@ -43,6 +43,8 @@ class User extends Authenticatable implements FilamentUser, HasAppAuthentication
             'role' => Role::class,
             'is_active' => 'boolean',
             'is_available' => 'boolean',
+            // Anyone who has it can read their alerts.
+            'ntfy_topic' => 'encrypted',
             'app_authentication_secret' => 'encrypted',
             'app_authentication_recovery_codes' => 'encrypted:array',
         ];

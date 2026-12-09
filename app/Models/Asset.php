@@ -34,6 +34,18 @@ class Asset extends Model
         return $this->in_scope ?? in_array($this->os, self::IN_SCOPE_OS, true);
     }
 
+    /** Where to see it in the company's own LibreNMS. Inside a model, $this->connection is the database's. */
+    public function librenmsUrl(string $tab = ''): ?string
+    {
+        return $this->librenms_device_id ? $this->getRelationValue('connection')?->deviceUrl($this->librenms_device_id, $tab) : null;
+    }
+
+    /** Can we ask LibreNMS about it right now? */
+    public function hasLiveMonitoring(): bool
+    {
+        return $this->librenms_device_id && ! $this->archived_at && $this->getRelationValue('connection')?->isMonitored();
+    }
+
     public function site(): BelongsTo
     {
         return $this->belongsTo(Site::class);

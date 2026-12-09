@@ -2,6 +2,7 @@
 
 namespace App\Filament\Admin\Resources\TelcoResource\RelationManagers;
 
+use App\Filament\Support\Improve;
 use App\Models\TelcoContract;
 use Filament\Actions\CreateAction;
 use Filament\Actions\DeleteAction;
@@ -20,8 +21,6 @@ class ContractsRelationManager extends RelationManager
 
     protected static ?string $title = 'Contract';
 
-    protected static string|\BackedEnum|null $icon = 'heroicon-o-document-check';
-
     public function isReadOnly(): bool
     {
         return false;
@@ -30,7 +29,7 @@ class ContractsRelationManager extends RelationManager
     public function form(Schema $schema): Schema
     {
         return $schema->components([
-            TextInput::make('title')->required()->maxLength(255),
+            TextInput::make('title')->hintActions(Improve::actions())->required()->maxLength(255),
             TextInput::make('support_hours')->maxLength(255),
             Textarea::make('in_scope')->label('What we support')->rows(4),
             Textarea::make('out_of_scope')->label('What we do not support')->rows(4),

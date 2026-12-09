@@ -6,6 +6,7 @@ use App\Enums\BillingCycle;
 use App\Enums\PaymentMethod;
 use App\Enums\PaymentStatus;
 use App\Enums\TransactionType;
+use App\Filament\Support\Improve;
 use App\Models\Retainer;
 use App\Models\Telco;
 use App\Models\Transaction;
@@ -36,8 +37,6 @@ class TransactionsRelationManager extends RelationManager
     protected static string $relationship = 'transactions';
 
     protected static ?string $title = 'Payments';
-
-    protected static string|\BackedEnum|null $icon = 'heroicon-o-banknotes';
 
     /** @var ?array{balance: int, overdue: int, status: PaymentStatus, unpaid: array<int, int>} */
     private ?array $account = null;
@@ -99,7 +98,7 @@ class TransactionsRelationManager extends RelationManager
                     ->visible(fn (Transaction $record) => auth()->user()->can('update', $record))
                     ->modalHeading('Cancel this entry')->modalDescription('It stays in the list but no longer counts. This cannot be undone.')
                     ->modalSubmitActionLabel('Cancel entry')->modalCancelActionLabel('Keep it')
-                    ->schema([TextInput::make('reason')->label('Why?')->required()->maxLength(255)])
+                    ->schema([TextInput::make('reason')->hintActions(Improve::actions())->label('Why?')->required()->maxLength(255)])
                     ->action(function (array $data, Transaction $record): void {
                         app(Ledger::class)->void($record, $data['reason'], auth()->user());
                         $this->done('Entry cancelled');
@@ -125,7 +124,7 @@ class TransactionsRelationManager extends RelationManager
                 FileUpload::make('proof_path')->label('Photo or file of the proof')->disk(Ledger::PROOF_DISK)->directory(Ledger::PROOF_DIR)->visibility('private')
                     ->acceptedFileTypes(['image/png', 'image/jpeg', 'image/webp', 'application/pdf'])->maxSize(10240)
                     ->automaticallyResizeImagesMode('contain')->automaticallyResizeImagesToWidth('1600')->automaticallyResizeImagesToHeight('1600')->imageResizeUpscale(false),
-                TextInput::make('note')->label($isCharge ? 'What for?' : 'Note')->maxLength(255)->required(! $isPayment),
+                TextInput::make('note')->hintActions(Improve::actions())->label($isCharge ? 'What for?' : 'Note')->maxLength(255)->required(! $isPayment),
             ])
             ->action(fn (array $data, Action $action) => $this->attempt($action, 'Saved', fn () => app(Ledger::class)->record($this->getOwnerRecord(), $type, $data, auth()->user())));
     }

@@ -62,7 +62,13 @@ return [
         ],
 
         'resend' => [
-            'transport' => 'resend',
+            'transport' => 'smtp',
+            'scheme' => 'smtps',
+            'host' => 'smtp.resend.com',
+            'port' => 2465, // Many hosting companies block the usual ones.
+            'username' => 'resend',
+            'password' => env('RESEND_API_KEY'),
+            'timeout' => 30,
         ],
 
         'sendmail' => [

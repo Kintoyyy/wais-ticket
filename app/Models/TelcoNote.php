@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Facades\Auth;
 
 class TelcoNote extends Model
@@ -40,6 +41,9 @@ class TelcoNote extends Model
                 $query->where('category', '!=', NoteCategory::Commercial->value);
             }
         });
+
+        // One at a time, so the files themselves go too.
+        static::deleting(fn (TelcoNote $note) => $note->attachments()->get()->each->delete());
     }
 
     /** Pinned warnings that still apply. */
@@ -47,6 +51,11 @@ class TelcoNote extends Model
     {
         $query->where('is_pinned', true)
             ->where(fn (Builder $q) => $q->whereNull('expires_at')->orWhere('expires_at', '>', now()));
+    }
+
+    public function attachments(): HasMany
+    {
+        return $this->hasMany(Attachment::class);
     }
 
     public function owner(): BelongsTo

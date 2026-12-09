@@ -2,11 +2,14 @@
 
 namespace App\Models;
 
+use App\Services\Tickets\TicketService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 
 class Attachment extends Model
 {
@@ -16,14 +19,20 @@ class Attachment extends Model
 
     protected static function booted(): void
     {
-        // Follows its message: files on an internal note are as private as the note.
+        // Follows its message or company note: the files are as private as it is.
         static::addGlobalScope('telco', function (Builder $query): void {
             if (Auth::user()?->telco_id) {
-                $query->whereHas('ticket')->where(
-                    fn (Builder $q) => $q->whereNull('ticket_message_id')->orWhereHas('message'),
-                );
+                $query->where(fn (Builder $query) => $query
+                    ->where(fn (Builder $q) => $q->whereHas('ticket')->where(fn (Builder $q) => $q->whereNull('ticket_message_id')->orWhereHas('message')))
+                    ->orWhereHas('note'));
             }
         });
+
+        static::deleted(fn (Attachment $file) => DB::afterCommit(function () use ($file): void {
+            if (! static::withoutGlobalScopes()->where('path', $file->path)->exists()) {
+                Storage::disk(TicketService::ATTACHMENT_DISK)->delete($file->path);
+            }
+        }));
     }
 
     public function isImage(): bool
@@ -51,6 +60,11 @@ class Attachment extends Model
     public function message(): BelongsTo
     {
         return $this->belongsTo(TicketMessage::class, 'ticket_message_id');
+    }
+
+    public function note(): BelongsTo
+    {
+        return $this->belongsTo(TelcoNote::class, 'telco_note_id');
     }
 
     public function user(): BelongsTo

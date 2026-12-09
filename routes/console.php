@@ -8,11 +8,13 @@ use Illuminate\Support\Facades\Schedule;
 
 // Two minutes: if a run dies, the next one must not wait a day for its lock to expire.
 Schedule::command('mail:fetch')->everyMinute()->withoutOverlapping(2)->runInBackground();
+// First in line and on its own, so nothing slow holds up a ringing phone.
+Schedule::command('tickets:ring')->everyMinute()->withoutOverlapping(2)->runInBackground();
 Schedule::command('tickets:check-sla')->everyMinute()->withoutOverlapping(2);
-Schedule::command('reports:make')->monthlyOn(1, '06:00')->timezone(config('app.display_timezone'));
+Schedule::command('reports:make')->monthlyOn(1, '06:00')->timezone(config('app.display_timezone'))->when(fn () => config('support.monthly_reports'));
 Schedule::command('payments:check')->dailyAt('08:00')->timezone(config('app.display_timezone'))->withoutOverlapping(30);
-Schedule::command('devices:check')->dailyAt('07:00')->timezone(config('app.display_timezone'))->when(fn () => config('services.anthropic.daily_check'));
-Schedule::command('backup:run')->dailyAt('02:00')->timezone(config('app.display_timezone'));
+Schedule::command('devices:check')->dailyAt(config('services.ai.check_at'))->timezone(config('app.display_timezone'))->when(fn () => config('services.ai.daily_check'));
+Schedule::command('backup:run')->dailyAt(config('support.backup.at'))->timezone(config('app.display_timezone'));
 Schedule::call(fn () => Cache::forever('scheduler.ran_at', now()->timestamp))->name('scheduler:heartbeat')->everyMinute();
 
 Schedule::command('tickets:auto-close')->hourly()->withoutOverlapping();

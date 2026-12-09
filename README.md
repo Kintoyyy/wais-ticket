@@ -12,6 +12,7 @@ Built with Laravel 13 and Filament 5. It needs PHP 8.3, and MySQL when running f
 - [Put it on a server](#put-it-on-a-server)
 - [After installing](#after-installing)
 - [Update it](#update-it)
+- [Update it automatically](#update-it-automatically)
 - [Backups](#backups)
 - [If something goes wrong](#if-something-goes-wrong)
 - [Run it on your own computer](#run-it-on-your-own-computer)
@@ -24,17 +25,13 @@ You need:
 - A domain name, such as `tickets.example.com`, pointing to the server's public IP address.
 - Ports 80 and 443 open, and not used by another web server.
 
-**1. Install Docker**
+**1. Download Wais Ticket**
 
-Follow [Docker's guide for your system](https://docs.docker.com/engine/install/). On Ubuntu and Debian, Docker's own script also works:
+The repository is private, so sign in to GitHub first:
 
 ```bash
-curl -fsSL https://get.docker.com | sudo sh
+sudo apt update && sudo apt install -y git gh
 ```
-
-**2. Download Wais Ticket**
-
-The repository is private, so sign in first. The easiest way is the [GitHub CLI](https://cli.github.com):
 
 ```bash
 gh auth login
@@ -44,15 +41,15 @@ gh auth login
 gh repo clone Kintoyyy/wais-ticket && cd wais-ticket
 ```
 
-**3. Deploy it**
+**2. Deploy it**
 
 ```bash
 sudo ./deploy.sh
 ```
 
-It asks for your domain name and email address, then builds and starts everything. The first time takes a few minutes. The HTTPS certificate is free and renews by itself.
+It installs Docker if needed, asks for your domain name and email address, then builds and starts everything. The first time takes a few minutes. The HTTPS certificate is free and renews by itself.
 
-**4. Create your admin account**
+**3. Create your admin account**
 
 ```bash
 sudo docker compose exec -u www-data app php artisan people:create-admin
@@ -60,26 +57,19 @@ sudo docker compose exec -u www-data app php artisan people:create-admin
 
 Then sign in at `https://your-domain/admin`.
 
-**5. Keep two secrets somewhere safe**
+**4. Keep two secrets somewhere safe**
 
-Copy `APP_KEY` and `BACKUP_PASSWORD` from the `.env` file into your password vault. Without them, backups can't be opened and saved LibreNMS tokens can't be read.
+Copy `APP_KEY` and `BACKUP_PASSWORD` from the `.env` file into your password vault. Without them, backups can't be opened and saved passwords, API keys and LibreNMS tokens can't be read. If you change the backup password in **Settings**, copy the new one too.
 
 ## After installing
 
-Settings are in the `.env` file. After changing it, run `sudo ./deploy.sh` again.
+Sign in as an admin and open **Settings** to set up email, Telegram, the pager, AI, ticket rules, security and backups. Changes apply straight away.
 
-| To get | Fill in |
-|---|---|
-| Emails to people | `MAIL_MAILER=smtp`, `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_FROM_ADDRESS` |
-| Emails that become tickets | `SUPPORT_EMAIL`, `IMAP_HOST`, `IMAP_USERNAME`, `IMAP_PASSWORD` |
-| Telegram alerts | `TELEGRAM_BOT_TOKEN` |
-| AI summaries and device checks | `AI_ENABLED=true`, `ANTHROPIC_API_KEY` |
+The `.env` file holds only what the server itself needs, such as the domain and database. After changing it, run `sudo ./deploy.sh` again. Anything saved in **Settings** is used instead of the same value in `.env`.
 
-Put a value in single quotes if it has spaces or any of `#`, `$`, `"`.
+AI is off unless you turn it on. It sends ticket and device details to OpenRouter or Google, which may charge for each use.
 
-AI is off unless you turn it on. It sends ticket and device details to Anthropic, which charges for each use.
-
-**System Check** in the admin panel shows what still needs setting up.
+**Settings → System check** shows what still needs setting up.
 
 **LibreNMS over a VPN:** connect the VPN on the server itself. Wais Ticket uses the server's connection.
 
@@ -98,6 +88,30 @@ git checkout <version> && sudo ./deploy.sh
 ```
 
 Run `git checkout main` to return to the newest. Going back doesn't undo database changes, so restore the backup as well if the older version shows errors.
+
+## Update it automatically
+
+Every push to GitHub can update the server by itself. Turn it on once:
+
+```bash
+sudo ./deploy.sh auto-update
+```
+
+It prints an address and a secret. Add them on GitHub, under the repository's **Settings → Webhooks → Add webhook**, with the content type `application/json`.
+
+From then on, **anyone who can push to `main` can change the live server**, so be careful who you add to the repository.
+
+**Settings → System check** shows the last update. Admins and supervisors are told if one fails. To see why:
+
+```bash
+sudo journalctl -u wais-ticket-update -n 50
+```
+
+After going back to an older version, updates wait until you run `git checkout main`. To turn them off:
+
+```bash
+sudo systemctl disable --now wais-ticket-update.path
+```
 
 ## Backups
 
@@ -158,7 +172,7 @@ sudo docker compose logs --tail 100
 | Problem | Try |
 |---|---|
 | The site doesn't open | Check that the domain points to the server and ports 80 and 443 are open, then look at `sudo docker compose logs web` |
-| Emails aren't sent | Check the `MAIL_` settings, then use the test button in System Check |
+| Emails aren't sent | Open **Settings → Email** and press **Save and send me a test** |
 | No alerts on an iPhone | Add Wais Ticket to the Home Screen, open it from there, then choose **Alerts on this device** in your menu |
 | Someone is locked out | Open **People** in the admin panel and reset their password |
 

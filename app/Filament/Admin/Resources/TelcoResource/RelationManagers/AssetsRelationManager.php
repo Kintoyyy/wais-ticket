@@ -19,8 +19,6 @@ class AssetsRelationManager extends RelationManager
 
     protected static ?string $title = 'Devices';
 
-    protected static string|\BackedEnum|null $icon = 'heroicon-o-server-stack';
-
     public function isReadOnly(): bool
     {
         return false;
@@ -35,7 +33,7 @@ class AssetsRelationManager extends RelationManager
     {
         return $table
             ->modelLabel('device')
-            ->modifyQueryUsing(fn ($query) => $query->whereNull('archived_at')->with('site'))
+            ->modifyQueryUsing(fn ($query) => $query->whereNull('archived_at')->with(['site', 'connection']))
             ->defaultSort('name')
             ->recordUrl(fn (Asset $record) => AssetResource::getUrl('view', ['record' => $record]))
             ->columns([
@@ -51,7 +49,7 @@ class AssetsRelationManager extends RelationManager
                 AssetResource::syncAction(fn () => LibrenmsConnection::where('telco_id', $this->getOwnerRecord()->getKey())),
                 CreateAction::make(),
             ])
-            ->recordActions([EditAction::make()]);
+            ->recordActions([AssetResource::librenmsAction(), EditAction::make()]);
     }
 
     private function source(): string

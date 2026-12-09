@@ -33,7 +33,7 @@ class PortalPanelProvider extends PanelProvider
         return $panel
             ->id('portal')
             ->path('portal')
-            ->brandName(config('app.name'))
+            ->brandName(fn () => config('app.name'))
             ->brandLogo(fn () => view('filament.logo'))
             ->brandLogoHeight('2.25rem')
             ->favicon('/icons/logo.svg')
@@ -56,6 +56,7 @@ class PortalPanelProvider extends PanelProvider
             ->discoverPages(in: app_path('Filament/Portal/Pages'), for: 'App\Filament\Portal\Pages')
             ->renderHook(PanelsRenderHook::BODY_END, fn () => auth()->check() ? view('filament.file-preview') : '')
             ->renderHook(PanelsRenderHook::BODY_END, fn () => Guide::shouldShow() ? Blade::render('@livewire(\App\Livewire\Guide::class)') : '')
+            ->renderHook(PanelsRenderHook::HEAD_END, fn () => view('filament.improve'))
             ->renderHook(PanelsRenderHook::HEAD_END, fn () => view('filament.phone-app'))
             ->middleware([
                 DisableBladeIconComponents::class,

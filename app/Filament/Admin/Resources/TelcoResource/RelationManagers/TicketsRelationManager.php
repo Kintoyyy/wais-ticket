@@ -14,8 +14,6 @@ class TicketsRelationManager extends RelationManager
 
     protected static ?string $title = 'Tickets';
 
-    protected static string|\BackedEnum|null $icon = 'heroicon-o-ticket';
-
     public function isReadOnly(): bool
     {
         return false;

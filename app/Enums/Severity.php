@@ -12,6 +12,12 @@ enum Severity: string implements HasColor, HasLabel
     case S3 = 's3';
     case S4 = 's4';
 
+    /** Worth waking someone up for. */
+    public function isUrgent(): bool
+    {
+        return in_array($this, [self::S1, self::S2], true);
+    }
+
     public function getLabel(): string
     {
         return match ($this) {

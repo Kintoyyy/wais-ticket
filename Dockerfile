@@ -16,9 +16,9 @@ WORKDIR /app
 COPY composer.json composer.lock ./
 RUN COMPOSER_ALLOW_SUPERUSER=1 composer install --no-dev --no-scripts --no-autoloader --no-interaction --no-progress
 COPY . .
-RUN mkdir -p storage/app/private storage/app/public storage/framework/cache/data storage/framework/sessions storage/framework/views storage/logs bootstrap/cache /backups \
+RUN mkdir -p storage/app/private storage/app/public storage/framework/cache/data storage/framework/sessions storage/framework/views storage/logs bootstrap/cache /backups /updates \
     && COMPOSER_ALLOW_SUPERUSER=1 composer dump-autoload --no-dev --optimize --no-interaction \
-    && chown -R www-data:www-data storage bootstrap/cache /backups \
+    && chown -R www-data:www-data storage bootstrap/cache /backups /updates \
     && chmod +x bin/docker/start.sh
 
 ENTRYPOINT ["/app/bin/docker/start.sh"]

@@ -6,6 +6,8 @@ use App\Enums\Severity;
 use App\Enums\TicketSource;
 use App\Enums\TicketStatus;
 use App\Filament\Admin\Resources\AssetResource\Pages\ListAssets;
+use App\Filament\Admin\Resources\TelcoResource\Pages\ViewTelco;
+use App\Filament\Admin\Resources\TelcoResource\RelationManagers\AlertsRelationManager;
 use App\Jobs\PollLibreNmsAlerts;
 use App\Jobs\SyncLibreNmsDevices;
 use App\Models\Asset;
@@ -20,6 +22,7 @@ use App\Services\LibreNms\AlertTicketService;
 use App\Services\LibreNms\LibreNmsClient;
 use App\Services\LibreNms\LibreNmsException;
 use App\Services\Tickets\TicketService;
+use Filament\Actions\Testing\TestAction;
 use Filament\Facades\Filament;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
@@ -352,4 +355,38 @@ it('lets staff turn a warning into a ticket once', function () {
     $first = $service->createFromAlert(MonitorAlert::sole(), $agent);
     expect($service->createFromAlert(MonitorAlert::sole(), $agent)->id)->toBe($first->id)
         ->and($first->severity)->toBe(Severity::S3);
+});
+
+it('links devices and alerts to the company\'s own LibreNMS', function () {
+    $this->nms->device(7)->raise(1, 7);
+    ($this->sync)();
+    ($this->run)(1);
+    config(['app.require_staff_mfa' => false]);
+    Filament::setCurrentPanel('admin');
+    $this->actingAs(User::factory()->create());
+    $url = 'https://nms-a.test/device/7';
+
+    expect(Asset::sole()->librenmsUrl())->toBe($url);
+    livewire(ListAssets::class)->assertActionHasUrl(TestAction::make('librenms')->table(Asset::sole()), $url);
+    livewire(ListAssets::class)->assertSee($url);
+    $this->get("/admin/devices/{$this->conn->assets()->sole()->id}")->assertSee($url);
+
+    Asset::sole()->update(['librenms_device_id' => null]);
+    expect(Asset::sole()->librenmsUrl())->toBeNull();
+});
+
+it('lists a company\'s own alerts on its page', function () {
+    $this->nms->device(1)->raise(1, 1);
+    $this->nmsB->device(2)->raise(2, 2);
+    $other = ($this->make)('nms-b.test');
+    ($this->sync)();
+    ($this->sync)($other);
+    ($this->run)(1);
+    ($this->run)(1, $other);
+    Filament::setCurrentPanel('admin');
+    $this->actingAs(User::factory()->create());
+
+    livewire(AlertsRelationManager::class, ['ownerRecord' => $this->conn->telco, 'pageClass' => ViewTelco::class])
+        ->assertCanSeeTableRecords($this->conn->alerts)->assertCanNotSeeTableRecords($other->alerts)->assertSee('https://nms-a.test/device/1')->assertSee('Last checked');
+    expect(AlertsRelationManager::getBadge($this->conn->telco, ViewTelco::class))->toBe('1');
 });

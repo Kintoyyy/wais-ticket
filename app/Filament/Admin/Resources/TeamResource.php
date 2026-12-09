@@ -3,6 +3,7 @@
 namespace App\Filament\Admin\Resources;
 
 use App\Enums\Role;
+use App\Filament\Admin\Clusters\SettingsCluster;
 use App\Filament\Admin\Resources\TeamResource\Pages;
 use App\Models\Team;
 use Filament\Forms\Components\CheckboxList;
@@ -19,7 +20,11 @@ class TeamResource extends Resource
 
     protected static string|\BackedEnum|null $navigationIcon = 'heroicon-o-user-group';
 
-    protected static string|\UnitEnum|null $navigationGroup = 'Settings';
+    protected static ?string $cluster = SettingsCluster::class;
+
+    protected static string|\UnitEnum|null $navigationGroup = 'Tickets';
+
+    protected static ?int $navigationSort = 6;
 
     public static function form(Schema $schema): Schema
     {

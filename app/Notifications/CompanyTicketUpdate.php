@@ -32,7 +32,11 @@ class CompanyTicketUpdate extends Notification implements ShouldQueue
         // Checked again here, because a queued message may since have been made internal or the person moved.
         $allowed = $notifiable->is_active && $notifiable->telco_id === $this->ticket->telco_id && ! $this->message?->is_internal;
 
-        return $allowed ? ['mail', 'database'] : [];
+        return match (true) {
+            ! $allowed => [],
+            config('support.email_companies') => ['mail', 'database'],
+            default => ['database'],
+        };
     }
 
     /** Kept apart from slower work, so people hear straight away. @return array<string, string> */

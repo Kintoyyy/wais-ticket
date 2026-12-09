@@ -29,7 +29,7 @@
                     @if ($e['url'])<a href="{{ $e['url'] }}" style="text-decoration:underline">{{ $e['title'] }}</a>@else{{ $e['title'] }}@endif
                 </div>
                 <div style="opacity:.8">
-                    @if ($e['deviceUrl'])<a href="{{ $e['deviceUrl'] }}" style="text-decoration:underline">{{ $e['device']->name }}</a> · @endif{{ $e['facts'] }}@if ($e['ticket']) · <a href="{{ $e['ticketUrl'] }}" style="text-decoration:underline">{{ $e['ticket']->number }}</a>@endif
+                    @if ($e['deviceUrl'])<a href="{{ $e['deviceUrl'] }}" style="text-decoration:underline">{{ $e['device']->name }}</a> · @endif{{ $e['facts'] }}@if ($e['ticket']) · <a href="{{ $e['ticketUrl'] }}" style="text-decoration:underline">{{ $e['ticket']->number }}</a>@endif@if ($e['librenmsUrl']) · <a href="{{ $e['librenmsUrl'] }}" target="_blank" rel="noopener noreferrer" style="text-decoration:underline">LibreNMS</a>@endif
                 </div>
                 @if (filled($e['note']))<div style="white-space:pre-line;padding:.5rem .75rem;border-radius:.5rem;background:rgb(128 128 128 / .1)">{{ $e['note'] }}</div>@endif
             </div>

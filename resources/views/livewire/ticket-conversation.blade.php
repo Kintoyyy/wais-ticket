@@ -65,6 +65,7 @@
             this.picker().dispatchEvent(new Event('change', { bubbles: true }))
         },
     }"
+    x-on:ticket-changed.window="setTimeout(() => fit(), 100)" x-on:ticket-updated.window="setTimeout(() => fit(), 800)"
     x-on:message-sent.window="$nextTick(() => latest())"
     x-on:dragover="dragging = true" x-on:dragleave="if (! $el.contains($event.relatedTarget)) dragging = false" x-on:drop="dragging = false"
     x-bind:class="{ 'wt-dragging': dragging }">
@@ -102,9 +103,6 @@
         .wt-starts.wt-ours .wt-bubble { border-top-right-radius: .25rem; }
         .wt-internal .wt-bubble { background: #fef3c7; border: 1px dashed #b45309; color: #713f12; }
         .dark .wt-internal .wt-bubble { background: #3a2a0b; border-color: #d97706; color: #fde68a; }
-        .wt-files { display: flex; flex-wrap: wrap; align-items: flex-start; gap: .5rem; margin-top: .5rem; }
-        .wt-files img { height: 8rem; width: 8rem; object-fit: cover; border-radius: .5rem; }
-        .wt-files a.wt-file { padding: .375rem .75rem; border: 1px solid currentColor; border-radius: .5rem; font-size: .8125rem; }
         .wt-reply { position: relative; border-top: 1px solid rgb(128 128 128 / .3); padding: .75rem; }
         .wt-fields { max-height: 35dvh; overflow-y: auto; padding: 2px; }
         .wt-fields .fi-sc { gap: .5rem; }
@@ -191,6 +189,10 @@
             <div class="wt-send">
                 <span class="wt-hint">{{ $staff ? 'Ctrl + Enter to reply' : 'Enter to send, Shift + Enter for a new line' }}</span>
                 <x-filament::icon-button type="button" icon="heroicon-o-paper-clip" color="gray" size="lg" wire:target="send" label="Add photos or files" tooltip="Add photos or files" x-on:click="picker()?.click()" />
+                @if ($canImprove)
+                    <x-filament::link tag="button" type="button" color="gray" size="sm" icon="heroicon-m-arrow-uturn-left" x-cloak x-show="$store.improved.can($wire, 'data.body')" x-on:click="$store.improved.undo($wire, 'data.body')">Undo</x-filament::link>
+                    <x-filament::icon-button type="button" icon="heroicon-o-sparkles" color="gray" size="lg" wire:click="mountAction('improve')" label="Improve with AI" tooltip="Improve with AI" />
+                @endif
                 @if ($replies->isNotEmpty())
                     <x-filament::dropdown placement="top-end" width="sm" max-height="18rem">
                         <x-slot name="trigger">

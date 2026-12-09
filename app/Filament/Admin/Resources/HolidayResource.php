@@ -2,6 +2,7 @@
 
 namespace App\Filament\Admin\Resources;
 
+use App\Filament\Admin\Clusters\SettingsCluster;
 use App\Filament\Admin\Resources\HolidayResource\Pages;
 use App\Models\Holiday;
 use Filament\Actions\DeleteAction;
@@ -19,7 +20,11 @@ class HolidayResource extends Resource
 
     protected static string|\BackedEnum|null $navigationIcon = 'heroicon-o-calendar-days';
 
-    protected static string|\UnitEnum|null $navigationGroup = 'Settings';
+    protected static ?string $cluster = SettingsCluster::class;
+
+    protected static string|\UnitEnum|null $navigationGroup = 'Tickets';
+
+    protected static ?int $navigationSort = 4;
 
     public static function form(Schema $schema): Schema
     {

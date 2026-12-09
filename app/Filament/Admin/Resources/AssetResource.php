@@ -5,8 +5,10 @@ namespace App\Filament\Admin\Resources;
 use App\Filament\Admin\Resources\AssetResource\Pages;
 use App\Jobs\SyncLibreNmsDevices;
 use App\Livewire\AiHelp;
+use App\Livewire\DeviceMonitor;
 use App\Livewire\HistoryLog;
 use App\Models\Asset;
+use App\Models\MonitorAlert;
 use App\Services\Ai\Assistant;
 use App\Services\Reports\MonthlyReports;
 use App\Services\Support\History;
@@ -91,6 +93,7 @@ class AssetResource extends Resource
                 TextEntry::make('notes')->columnSpanFull()->visible(fn ($state) => filled($state))->formatStateUsing(fn (string $state) => new HtmlString(nl2br(e($state)))),
             ]),
             Section::make('Is there a problem?')->visible(fn (Asset $record) => Assistant::enabled() && $record->archived_at === null)->schema([Livewire::make(AiHelp::class)->key('ai')]),
+            Livewire::make(DeviceMonitor::class)->key('monitor')->visible(fn (Asset $record) => $record->hasLiveMonitoring()),
             Section::make('Last 12 months')->columns(['default' => 2, 'md' => 5])->schema([
                 TextEntry::make('tickets_total')->label('Tickets')->state(fn (Asset $record) => $summary($record)['tickets']),
                 TextEntry::make('alerts_total')->label('Alerts')->state(fn (Asset $record) => $summary($record)['alerts']),
@@ -98,7 +101,9 @@ class AssetResource extends Resource
                 TextEntry::make('common')->label('Most common problem')->placeholder('None')->state(fn (Asset $record) => $summary($record)['common']),
                 TextEntry::make('last')->label('Last problem')->placeholder('None')->state(fn (Asset $record) => $summary($record)['last'])->since()->dateTimeTooltip(),
             ]),
-            Section::make('History')->schema([Livewire::make(HistoryLog::class)->key('history')]),
+            Section::make('History')
+                ->headerActions([self::librenmsAction('alerts')->label('All alerts in LibreNMS')])
+                ->schema([Livewire::make(HistoryLog::class)->key('history')]),
         ]);
     }
 
@@ -116,14 +121,14 @@ class AssetResource extends Resource
     public static function table(Table $table): Table
     {
         return $table
-            ->modifyQueryUsing(fn (Builder $query) => $query->with(['telco', 'site'])->whereHas('telco', fn (Builder $q) => $q->where('is_active', true)))
+            ->modifyQueryUsing(fn (Builder $query) => $query->with(['telco', 'site', 'connection'])->whereHas('telco', fn (Builder $q) => $q->where('is_active', true)))
             ->defaultSort('name')
             ->emptyStateHeading('No devices')->emptyStateDescription('Connect a company to LibreNMS and they are added automatically.')
             ->columns([
                 TextColumn::make('name')->searchable(['name', 'hostname', 'ip'])->sortable()->description(fn (Asset $record) => collect([$record->telco->code, $record->ip])->filter()->implode(' · ')),
                 TextColumn::make('os')->label('Type')->visibleFrom('md'),
                 TextColumn::make('site.name')->visibleFrom('lg'),
-                TextColumn::make('recent_tickets_count')->label('Tickets, 12 months')->sortable()
+                TextColumn::make('recent_tickets_count')->label('Tickets, 12 months')->sortable()->visibleFrom('sm')
                     ->counts(['tickets as recent_tickets_count' => fn (Builder $q) => $q->whereNull('merged_into_id')->where('created_at', '>=', now()->subYear())]),
                 TextColumn::make('recent_alerts_count')->label('Alerts, 12 months')->sortable()->visibleFrom('md')
                     ->counts(['alerts as recent_alerts_count' => fn (Builder $q) => $q->where('raised_at', '>=', now()->subYear())]),
@@ -133,7 +138,16 @@ class AssetResource extends Resource
                 SelectFilter::make('telco_id')->label('Company')->relationship('telco', 'name')->searchable()->preload(),
                 TernaryFilter::make('archived')->label('Devices')->placeholder('All')->trueLabel('Removed')->falseLabel('In use')->default(false)
                     ->queries(true: fn (Builder $q) => $q->whereNotNull('archived_at'), false: fn (Builder $q) => $q->whereNull('archived_at')),
-            ]);
+            ])
+            ->recordActions([self::librenmsAction()]);
+    }
+
+    /** Opens the device in the company's own LibreNMS. */
+    public static function librenmsAction(string $tab = ''): Action
+    {
+        return Action::make('librenms')->label('LibreNMS')->icon('heroicon-m-arrow-top-right-on-square')->color('gray')
+            ->visible(fn (Asset|MonitorAlert $record) => $record->librenmsUrl() !== null)
+            ->url(fn (Asset|MonitorAlert $record) => $record->librenmsUrl($tab), shouldOpenInNewTab: true);
     }
 
     /** @param  \Closure(): Builder  $connections  Which LibreNMS servers to ask. */

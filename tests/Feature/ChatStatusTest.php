@@ -144,8 +144,8 @@ it('guides people only through what they can use', function (Role $role, array $
 
     expect($titles)->toContain(...$sees)->and(array_intersect($titles, $misses))->toBe([]);
 })->with([
-    'admin' => [Role::Admin, ['Tickets', 'People', 'System check'], ['Report a problem']],
-    'agent' => [Role::Agent, ['Tickets', 'Answering a ticket'], ['People', 'System check']],
+    'admin' => [Role::Admin, ['Tickets', 'People', 'Settings'], ['Report a problem']],
+    'agent' => [Role::Agent, ['Tickets', 'Answering a ticket'], ['People', 'Settings']],
     'manager' => [Role::TelcoManager, ['Report a problem', 'Your staff'], ['Companies']],
     'company staff' => [Role::TelcoUser, ['Report a problem'], ['Your staff', 'Companies']],
 ]);

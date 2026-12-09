@@ -1,6 +1,6 @@
 <div style="font-size:.875rem;display:grid;gap:.35rem;overflow-wrap:anywhere">
     @if ($asset)
-        <div><strong>{{ $asset->name }}</strong>
+        <div><a href="{{ \App\Filament\Admin\Resources\AssetResource::getUrl('view', ['record' => $asset]) }}" style="font-weight:600;text-decoration:underline">{{ $asset->name }}</a>
             @if ($asset->is_up !== null)
                 <x-filament::badge :color="$asset->is_up ? 'success' : 'danger'" style="display:inline-flex">{{ $asset->is_up ? 'Up' : 'Down' }} at last sync</x-filament::badge>
             @endif
@@ -21,8 +21,8 @@
         @elseif ($asset->connection)
             <div style="opacity:.7">Live details aren't available from LibreNMS right now.</div>
         @endif
-        @if ($asset->connection && $asset->librenms_device_id)
-            <a href="{{ rtrim($asset->connection->base_url, '/') }}/device/{{ $asset->librenms_device_id }}" target="_blank" rel="noopener noreferrer" style="text-decoration:underline">Open in LibreNMS</a>
+        @if ($url = $asset->librenmsUrl())
+            <div style="margin-top:.35rem"><x-filament::button tag="a" size="sm" color="gray" icon="heroicon-m-arrow-top-right-on-square" :href="$url" target="_blank" rel="noopener noreferrer">Open in LibreNMS</x-filament::button></div>
         @endif
     @endif
 </div>

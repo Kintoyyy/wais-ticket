@@ -30,10 +30,10 @@ class History
     ];
 
     private const RELATIONS = [
-        'ticket' => ['asset', 'assignee', 'issueType', 'outage'],
-        'alert' => ['asset', 'ticket'],
+        'ticket' => ['asset.connection', 'assignee', 'issueType', 'outage'],
+        'alert' => ['asset', 'ticket', 'connection'],
         'outage' => [],
-        'change' => ['ticket.asset'],
+        'change' => ['ticket.asset.connection'],
         'maintenance' => [],
     ];
 

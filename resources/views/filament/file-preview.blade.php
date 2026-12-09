@@ -63,6 +63,10 @@
             async copy() { await navigator.clipboard.writeText(this.text); this.copied = true; setTimeout(() => this.copied = false, 1500) },
         }">
         <style>
+            /* The files people click to get here. */
+            .wt-files { display: flex; flex-wrap: wrap; align-items: flex-start; gap: .5rem; margin-top: .5rem; }
+            .wt-files img { height: 8rem; width: 8rem; object-fit: cover; border-radius: .5rem; }
+            .wt-files a.wt-file { padding: .375rem .75rem; border: 1px solid currentColor; border-radius: .5rem; font-size: .8125rem; }
             .fp-stage { height: 70dvh; display: grid; place-items: center; border-radius: .5rem; background: rgb(128 128 128 / .1); overflow: hidden; position: relative; }
             .fp-stage > img, .fp-stage > video { max-width: 100%; max-height: 70dvh; object-fit: contain; }
             .fp-stage > iframe, .fp-stage > .fp-code { width: 100%; height: 100%; border: 0; min-width: 0; }

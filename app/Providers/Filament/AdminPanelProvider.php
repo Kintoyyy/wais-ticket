@@ -4,7 +4,9 @@ namespace App\Providers\Filament;
 
 use App\Filament\Auth\RequestPasswordReset;
 use App\Filament\Auth\SetPassword;
+use App\Filament\Auth\StaffProfile;
 use App\Http\Middleware\RequireNewPassword;
+use App\Http\Middleware\RequireTwoStep;
 use App\Livewire\Guide;
 use Filament\Actions\Action;
 use Filament\Auth\MultiFactor\App\AppAuthentication;
@@ -35,7 +37,7 @@ class AdminPanelProvider extends PanelProvider
             ->default()
             ->id('admin')
             ->path('admin')
-            ->brandName(config('app.name'))
+            ->brandName(fn () => config('app.name'))
             ->brandLogo(fn () => view('filament.logo'))
             ->brandLogoHeight('2.25rem')
             ->favicon('/icons/logo.svg')
@@ -44,11 +46,13 @@ class AdminPanelProvider extends PanelProvider
             ->emailVerification()
             ->livewireComponents([SetPassword::class])
             ->authenticatedRoutes(fn () => Route::get('/set-password', SetPassword::class)->name('auth.set-password'))
-            ->profile()
+            ->profile(StaffProfile::class)
             ->multiFactorAuthentication(
                 [AppAuthentication::make()->recoverable()],
-                isRequired: config('app.require_staff_mfa'),
+                // Routes are cached, so whether it is really required is decided by this middleware instead.
+                isRequired: true,
             )
+            ->multiFactorAuthenticationRequiredMiddlewareName(RequireTwoStep::class)
             ->maxContentWidth(Width::Full)
             ->databaseNotifications()
             ->databaseNotificationsPolling('30s')
@@ -57,11 +61,13 @@ class AdminPanelProvider extends PanelProvider
                 Action::make('guide')->label('How to use this app')->icon('heroicon-o-question-mark-circle')->url(fn () => Guide::url())])
             ->renderHook(PanelsRenderHook::BODY_END, fn () => auth()->check() ? view('filament.file-preview') : '')
             ->renderHook(PanelsRenderHook::BODY_END, fn () => Guide::shouldShow() ? Blade::render('@livewire(\App\Livewire\Guide::class)') : '')
+            ->renderHook(PanelsRenderHook::HEAD_END, fn () => view('filament.improve'))
             ->renderHook(PanelsRenderHook::HEAD_END, fn () => view('filament.phone-app', ['manifest' => '/manifest-staff.webmanifest']))
             ->renderHook(PanelsRenderHook::CONTENT_START, fn () => auth()->check() ? Blade::render('@livewire(\App\Livewire\ActivityAlerts::class)') : '')
             ->colors(['primary' => Color::Teal])
-            ->navigationGroups(['Support', 'Companies', 'Settings'])
+            ->navigationGroups(['Support', 'Companies', 'Manage'])
             ->discoverResources(in: app_path('Filament/Admin/Resources'), for: 'App\Filament\Admin\Resources')
+            ->discoverClusters(in: app_path('Filament/Admin/Clusters'), for: 'App\Filament\Admin\Clusters')
             ->discoverPages(in: app_path('Filament/Admin/Pages'), for: 'App\Filament\Admin\Pages')
             ->pages([Dashboard::class])
             ->discoverWidgets(in: app_path('Filament/Admin/Widgets'), for: 'App\Filament\Admin\Widgets')

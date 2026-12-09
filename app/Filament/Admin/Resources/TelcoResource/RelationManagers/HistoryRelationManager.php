@@ -11,7 +11,5 @@ class HistoryRelationManager extends RelationManager
 
     protected static ?string $title = 'History';
 
-    protected static string|\BackedEnum|null $icon = 'heroicon-o-clock';
-
     protected string $view = 'filament.history-tab';
 }

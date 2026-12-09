@@ -4,6 +4,7 @@ namespace App\Filament\Admin\Resources;
 
 use App\Enums\OutageStatus;
 use App\Filament\Admin\Resources\OutageResource\Pages;
+use App\Filament\Support\Improve;
 use App\Models\Outage;
 use App\Models\Ticket;
 use Filament\Forms\Components\Select;
@@ -43,7 +44,7 @@ class OutageResource extends Resource
     {
         return $schema->columns(1)->components([
             Section::make()->schema([
-                TextInput::make('title')->label('What is happening? Only we see this.')->placeholder('Upstream down in the north')->required()->maxLength(255),
+                TextInput::make('title')->hintActions(Improve::actions())->label('What is happening? Only we see this.')->placeholder('Upstream down in the north')->required()->maxLength(255),
                 self::ticketSelect()->label('Which tickets are part of it?')->required(),
                 self::updateField()->label('First update, sent to all of them'),
             ]),

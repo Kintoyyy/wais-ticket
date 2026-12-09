@@ -104,7 +104,7 @@ it('alerts the company in the portal when we reply', function () {
     ($this->reply)($this->agent, true, 'SECRET');
 
     $note = $this->staff->notifications()->sole();
-    expect($note->data['title'])->toBe("New reply from {$this->agent->name}")
+    expect($note->data['title'])->toBe('New reply from '.e($this->agent->name))
         ->and($note->data['actions'][0]['url'])->toEndWith("/portal/tickets/{$this->ticket->id}")
         ->and(json_encode($note->data))->not->toContain('SECRET');
     Event::assertDispatched(UserActivity::class);

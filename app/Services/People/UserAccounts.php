@@ -21,8 +21,6 @@ use Illuminate\Validation\ValidationException;
 /** The only code that sets someone's role, company, access or temporary password. */
 class UserAccounts
 {
-    private const TEMPORARY_DAYS = 7;
-
     /** No 0/O or 1/I/L, so it survives being read out over the phone. */
     private const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 
@@ -103,7 +101,7 @@ class UserAccounts
             $user->forceFill([
                 // Frees the address, in case they are added again.
                 'email' => "deleted-{$user->id}@deleted.invalid", 'password' => Str::random(60), 'remember_token' => null, 'is_active' => false,
-                'phone' => null, 'telegram_chat_id' => null, 'app_authentication_secret' => null, 'app_authentication_recovery_codes' => null,
+                'phone' => null, 'telegram_chat_id' => null, 'ntfy_topic' => null, 'app_authentication_secret' => null, 'app_authentication_recovery_codes' => null,
             ])->save();
             $user->delete();
         });
@@ -158,7 +156,7 @@ class UserAccounts
             ->map(fn () => implode('', array_map(fn () => self::ALPHABET[random_int(0, $last)], range(1, 4))))
             ->implode('-');
 
-        $user->forceFill(['password' => $password, 'temporary_password_until' => now()->addDays(self::TEMPORARY_DAYS)]);
+        $user->forceFill(['password' => $password, 'temporary_password_until' => now()->addDays(config('support.passwords.temporary_days'))]);
 
         return $password;
     }

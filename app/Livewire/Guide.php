@@ -2,8 +2,8 @@
 
 namespace App\Livewire;
 
+use App\Filament\Admin\Clusters\SettingsCluster;
 use App\Filament\Admin\Pages\ShiftHandover;
-use App\Filament\Admin\Pages\SystemCheck;
 use App\Filament\Admin\Resources\TelcoResource;
 use App\Filament\Admin\Resources\TicketResource;
 use App\Filament\Admin\Resources\UserResource;
@@ -63,7 +63,7 @@ class Guide extends Component
             ['title' => 'Companies', 'text' => 'Each company\'s contacts, notes, devices and past problems.', 'target' => $this->menu(TelcoResource::getUrl('index', panel: 'admin'))],
             ['title' => 'Shift handover', 'text' => 'Check this when your shift starts. It lists what still needs attention.', 'target' => $this->menu(ShiftHandover::getUrl(panel: 'admin'))],
             $user->isAdmin() ? ['title' => 'People', 'text' => 'Add your team and each company\'s staff. You get a temporary password to give them.', 'target' => $this->menu(UserResource::getUrl('index', panel: 'admin'))] : null,
-            $user->isAdmin() ? ['title' => 'System check', 'text' => 'Shows what still needs setting up, such as email and backups.', 'target' => $this->menu(SystemCheck::getUrl(panel: 'admin'))] : null,
+            $user->isAdmin() ? ['title' => 'Settings', 'text' => 'Email, AI, alerts, ticket rules and more. System check, in here, shows what still needs setting up.', 'target' => $this->menu(SettingsCluster::getUrl(panel: 'admin'))] : null,
             ...$this->lastSteps('New tickets and replies show up here.'),
         ];
     }

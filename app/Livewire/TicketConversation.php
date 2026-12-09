@@ -6,6 +6,7 @@ use App\Enums\TicketSource;
 use App\Enums\TicketStatus;
 use App\Events\TicketSeen;
 use App\Filament\Support\Attachments;
+use App\Filament\Support\Improve;
 use App\Filament\Support\IssueQuestions;
 use App\Models\CannedReply;
 use App\Models\Ticket;
@@ -13,7 +14,9 @@ use App\Models\TicketEvent;
 use App\Models\TicketMessage;
 use App\Models\TicketRead;
 use App\Models\User;
+use App\Services\Ai\Assistant;
 use App\Services\Tickets\TicketService;
+use Filament\Actions\Action;
 use Filament\Actions\Concerns\InteractsWithActions;
 use Filament\Actions\Contracts\HasActions;
 use Filament\Forms\Components\Textarea;
@@ -91,6 +94,11 @@ class TicketConversation extends Component implements HasActions, HasSchemas
         $this->dispatch('ticket-updated');
     }
 
+    public function improveAction(): Action
+    {
+        return Improve::make(fn (): array => ['data.body', (string) ($this->data['body'] ?? '')], fn () => 'A message in a support ticket');
+    }
+
     public function insertReply(int $id): void
     {
         abort_unless(auth()->user()->isStaff(), 403);
@@ -156,6 +164,7 @@ class TicketConversation extends Component implements HasActions, HasSchemas
             'reportedBy' => $ticket->requester?->name ?? $ticket->contact_name ?? $ticket->createdBy?->name ?? 'LibreNMS',
             'staff' => $staff = auth()->user()->isStaff(),
             'replies' => $staff ? CannedReply::orderBy('title')->pluck('title', 'id') : collect(),
+            'canImprove' => Assistant::improvesFor(auth()->user()),
             'channel' => "ticket.{$ticket->id}".($staff ? '.staff' : ''),
         ]);
     }
@@ -314,6 +323,8 @@ class TicketConversation extends Component implements HasActions, HasSchemas
             'status_changed' => "{$who} changed the status to ".$this->statusLabel($data['to'] ?? ''),
             'assigned' => empty($data['to']) ? "{$who} unassigned this ticket" : (empty($data['auto']) ? "{$who} assigned this to {$data['to']}" : "Automatically assigned to {$data['to']}"),
             'merged' => "{$who} merged {$data['from']} into this ticket",
+            'rang' => 'Rang '.($data['who'] ?? 'someone').'\'s phone',
+            'acknowledged' => "{$who} is on it",
             'rated' => "{$who} rated our help ".($data['stars'] ?? '?').' of 5',
             'details_changed' => "{$who} updated the details",
             default => "{$who}: ".str($event->type)->headline(),

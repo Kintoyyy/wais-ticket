@@ -1,5 +1,7 @@
 <?php
 
+// Most of these can be changed by an admin on the Settings pages. See App\Services\Support\Settings.
+
 return [
     /** Where companies email us. Replies to ticket emails come back here. */
     'email' => env('SUPPORT_EMAIL') ?: env('MAIL_FROM_ADDRESS'),
@@ -11,10 +13,40 @@ return [
         'end' => env('BUSINESS_END', '17:00'),
     ],
 
+    'tickets' => [
+        'auto_assign' => true,
+        'auto_close_days' => 3, // After being resolved. 0 means never.
+        'reopen_days' => 7, // A later reply starts a new ticket.
+    ],
+
+    'late' => [
+        'warn_percent' => 75, // How much of the time is used up when we warn.
+        'repeat_minutes' => 15, // An urgent ticket nobody has answered is raised again this often...
+        'repeats' => 4, // ...this many times.
+    ],
+
+    /** Ringing our phones about urgent tickets. */
+    'pager' => [
+        'enabled' => false,
+        'partial' => true, // Ring for S2 as well as S1?
+        'escalate_minutes' => 5, // Then the supervisors' phones ring too.
+    ],
+
+    'email_companies' => true,
+    'urgent_emails' => true,
+    'monthly_reports' => true,
+    'payment_reminders' => true,
+
+    'passwords' => [
+        'min' => 10,
+        'temporary_days' => 7,
+    ],
+
     /** Proves to browsers that alerts come from us. Made on first use. */
     'push_key' => env('PUSH_KEY_PATH', storage_path('app/push-key.pem')),
 
     'backup' => [
+        'at' => '02:00',
         'path' => env('BACKUP_PATH', storage_path('backups')),
         'password' => env('BACKUP_PASSWORD'),
         'keep_days' => (int) env('BACKUP_KEEP_DAYS', 14),

@@ -153,10 +153,9 @@ Done. Three things left:
      cd $APP && sudo -u www-data php artisan people:create-admin
 
 2. Save APP_KEY and BACKUP_PASSWORD from $APP/.env in your password vault.
-   Without them, a backup can't be opened and saved LibreNMS tokens can't be read.
+   Without them, a backup can't be opened and saved passwords and keys can't be read.
 
-3. Add your email settings (MAIL_ and IMAP_) to $APP/.env, then run:
-     cd $APP && sudo -u www-data php artisan optimize && sudo systemctl restart wais-queue wais-alerts wais-live
+3. Sign in as that admin and open Settings to set up email, Telegram and AI.
 
 Backups go to /var/backups/wais-ticket every night. Copy them to another machine too.
 DONE

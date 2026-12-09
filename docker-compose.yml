@@ -5,9 +5,13 @@ x-app: &app
   image: wais-ticket-app
   restart: unless-stopped
   init: true
+  environment:
+    UPDATES_PATH: /updates
   volumes:
     - ./.env:/app/.env:ro
     - ./backups:/backups
+    # Where the app leaves a note that GitHub has new code.
+    - ./updates:/updates
     - uploads:/app/storage/app
   depends_on:
     db:
@@ -20,7 +24,7 @@ services:
   # The site itself, with a free HTTPS certificate that renews by itself.
   web:
     image: wais-ticket-web
-    build: { context: ., target: web }
+    build: { context: ., target: web, labels: { wais-ticket: "yes" } }
     restart: unless-stopped
     ports: ["80:80", "443:443", "443:443/udp"]
     environment:
@@ -34,7 +38,7 @@ services:
 
   app:
     <<: *app
-    build: { context: ., target: app }
+    build: { context: ., target: app, labels: { wais-ticket: "yes" } }
 
   # Email, LibreNMS and other background work.
   queue:

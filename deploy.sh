@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
-# Installs Wais Ticket with Docker, or updates it. Run it from the project folder on the server:
+# Installs Wais Ticket and Docker, or updates it. Run it from the project folder on the server:
 #
-#   ./deploy.sh
+#   sudo ./deploy.sh
 #
 # The first time, it asks for your domain name and email address. See README.md.
+#
+#   sudo ./deploy.sh auto-update
+#
+# Makes every push to GitHub update the server by itself.
 set -euo pipefail
 
 say() { printf '\n== %s\n' "$1"; }
@@ -13,6 +17,54 @@ setting() { sed -n "s/^$1=//p" .env | tail -1; }
 set_env() {
     sed -i -E "/^#? ?$1=/d" .env.new
     printf '%s=%s\n' "$1" "$2" >> .env.new
+}
+
+# Waits for a new server that is still installing its own updates.
+install() {
+    command -v apt-get > /dev/null || fail "Install these first, then run this again: $*"
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get -o DPkg::Lock::Timeout=300 update -q
+    apt-get -o DPkg::Lock::Timeout=300 install -yq "$@"
+}
+
+has_docker() { docker compose version > /dev/null 2>&1 && docker buildx version > /dev/null 2>&1; }
+
+# Installs and starts Docker, and whatever else this needs. Changes nothing once it is all there.
+prepare() {
+    command -v curl > /dev/null && command -v openssl > /dev/null && has_docker && docker info > /dev/null 2>&1 && return
+    [[ $EUID -eq 0 ]] || fail 'Use sudo: sudo ./deploy.sh'
+
+    local tool
+    for tool in curl openssl; do
+        command -v "$tool" > /dev/null || install "$tool" ca-certificates
+    done
+
+    if ! command -v docker > /dev/null; then
+        say 'Installing Docker'
+        local script
+        script=$(mktemp)
+        # Docker's own installer, for Ubuntu, Debian, Fedora, CentOS and RHEL.
+        if ! { curl -fsSL https://get.docker.com -o "$script" && sh "$script"; }; then
+            fail 'Docker could not be installed. Follow https://docs.docker.com/engine/install/ and run this again.'
+        fi
+        rm -f "$script"
+    elif ! has_docker; then
+        say 'Installing the rest of Docker'
+        if dpkg -s docker-ce > /dev/null 2>&1; then
+            install docker-compose-plugin docker-buildx-plugin
+        else
+            install docker-compose-v2 docker-buildx
+        fi
+    fi
+
+    if ! docker info > /dev/null 2>&1; then
+        say 'Starting Docker'
+        systemctl enable --now docker || true
+    fi
+
+    if ! has_docker || ! docker info > /dev/null 2>&1; then
+        fail 'Docker is installed but not working. See why with: sudo journalctl -u docker -n 50'
+    fi
 }
 
 # Makes the settings file, with passwords of its own.
@@ -50,28 +102,113 @@ first_time() {
     mv .env.new .env
 }
 
-main() {
-    cd "$(dirname "${BASH_SOURCE[0]}")"
-    command -v openssl > /dev/null || fail 'Install openssl first.'
-    docker compose version > /dev/null 2>&1 || fail 'Install Docker first: https://docs.docker.com/engine/install/'
-    docker info > /dev/null 2>&1 || fail 'Docker is not running, or you need to use sudo: sudo ./deploy.sh'
+# Git, as whoever owns this folder, because the sign-in to GitHub is theirs.
+repo() {
+    local owner
+    owner=$(stat -c %U .)
+
+    if [[ $EUID -eq 0 && $owner != root ]]; then
+        sudo -H -u "$owner" git "$@"
+    else
+        git "$@"
+    fi
+}
+
+# No, after going back to an older version on purpose.
+follows_github() { [[ -d .git ]] && repo rev-parse --abbrev-ref '@{upstream}' > /dev/null 2>&1; }
+
+report() { docker compose exec -T -u www-data app php artisan updates:report "$@" > /dev/null; }
+
+# Makes every push to GitHub update the server.
+auto_update() {
+    [[ $EUID -eq 0 ]] || fail 'Use sudo: sudo ./deploy.sh auto-update'
+    [[ -f .env ]] || fail 'Install it first: sudo ./deploy.sh'
+    command -v systemctl > /dev/null || fail 'This needs a Linux server with systemd, such as Ubuntu.'
+    follows_github || fail 'This folder is not following GitHub. Try: git checkout main'
+    [[ $PWD =~ ^[A-Za-z0-9/._-]+$ ]] || fail 'Move this to a folder without spaces or symbols in its name.'
+
+    if [[ -z $(setting GITHUB_WEBHOOK_SECRET) ]]; then
+        cp -p .env .env.new
+        set_env GITHUB_WEBHOOK_SECRET "$(openssl rand -hex 32)"
+        mv .env.new .env
+    fi
+
+    deploy
+
+    cat > /etc/systemd/system/wais-ticket-update.service <<UNIT
+[Unit]
+Description=Update Wais Ticket
+After=docker.service network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=$PWD
+ExecStart=/usr/bin/env bash $PWD/deploy.sh from-github
+TimeoutStartSec=1h
+UNIT
+    cat > /etc/systemd/system/wais-ticket-update.path <<UNIT
+[Unit]
+Description=Wait for GitHub to have a new version of Wais Ticket
+
+[Path]
+PathExists=$PWD/updates/update-requested
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+    systemctl daemon-reload
+    systemctl enable --now wais-ticket-update.path
+
+    local page
+    page=$(repo remote get-url origin | sed -E 's#^(git@|ssh://git@|https://([^@/]*@)?)github\.com[:/]#https://github.com/#; s#(\.git)?/?$#/settings/hooks/new#')
+    cat <<DONE
+
+The server is ready. Now tell GitHub:
+
+1. Open $page
+2. Payload URL:   https://$(setting DOMAIN)/github/webhook
+3. Content type:  application/json
+4. Secret:        $(setting GITHUB_WEBHOOK_SECRET)
+5. Leave the rest and press Add webhook.
+DONE
+}
+
+# The server runs this after a push to GitHub.
+from_github() {
+    rm -rf updates/update-requested
+    follows_github || { say 'Staying on the version chosen here'; return; }
+    trap '[[ $? -eq 0 ]] || report failed' EXIT
+    repo pull --ff-only
+
+    if [[ -f .deployed && $(< .deployed) == "$(repo rev-parse HEAD)" ]]; then
+        say 'Nothing new'
+    else
+        # Run as a new script, because it may have just changed.
+        ./deploy.sh
+    fi
+}
+
+deploy() {
+    # One at a time.
+    exec 9< .
+    flock -n 9 || { say 'Waiting for another update to finish'; flock 9; }
 
     if [[ -f .env && -z $(setting DOMAIN) ]]; then
         fail 'The .env file here is from running the app without Docker. Move it somewhere else, then run this again.'
     fi
 
+    # Without the lock, which Docker would keep for as long as it runs.
+    prepare 9<&-
+
     if [[ ! -f .env ]]; then
         say 'First-time setup'
         first_time
-    elif [[ -d .git ]] && git rev-parse --abbrev-ref '@{upstream}' > /dev/null 2>&1; then
+    elif follows_github; then
         say 'Getting the newest version'
-        # With sudo, this still uses the GitHub sign-in of whoever ran it.
-        if [[ $EUID -eq 0 && -n ${SUDO_USER:-} && $SUDO_USER != root ]]; then
-            sudo -H -u "$SUDO_USER" git pull --ff-only
-        else
-            git pull --ff-only
-        fi
+        repo pull --ff-only
     fi
+
+    mkdir -p updates
 
     say 'Building'
     docker compose build --pull
@@ -98,6 +235,7 @@ main() {
 
     for _ in {1..30}; do
         if curl -fsS -o /dev/null --max-time 5 --resolve "$domain:443:127.0.0.1" "https://$domain/up" 2> /dev/null; then
+            installed
             printf '\nWais Ticket is running at https://%s/admin\n' "$domain"
             printf '\nNo account yet? Create the first admin:\n  docker compose exec -u www-data app php artisan people:create-admin\n'
             return
@@ -108,6 +246,31 @@ main() {
     fail "It started, but https://$domain does not answer yet.
 Check that the domain points to this server and that ports 80 and 443 are open, then see what is wrong with:
   docker compose logs --tail 50 web app"
+}
+
+# Remembers which version this is, and removes the one it replaced.
+installed() {
+    local version=
+    rm -f .deployed
+
+    if [[ -d .git ]]; then
+        repo rev-parse HEAD > .deployed
+        version=$(repo rev-parse --short HEAD)
+    fi
+
+    report "done" "$version" || true
+    docker image prune -f --filter label=wais-ticket > /dev/null || true
+}
+
+main() {
+    cd "$(dirname "${BASH_SOURCE[0]}")"
+
+    case ${1:-} in
+        '') deploy ;;
+        auto-update) auto_update ;;
+        from-github) from_github ;;
+        *) fail 'Use ./deploy.sh, or sudo ./deploy.sh auto-update' ;;
+    esac
 }
 
 main "$@"

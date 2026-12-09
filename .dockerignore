@@ -3,6 +3,8 @@
 .env
 .env.*
 backups
+updates
+.deployed
 node_modules
 vendor
 tests

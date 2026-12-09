@@ -2,6 +2,7 @@
 
 namespace App\Filament\Admin\Resources\TelcoResource\RelationManagers;
 
+use App\Filament\Support\Improve;
 use App\Models\MaintenanceWindow;
 use Filament\Actions\CreateAction;
 use Filament\Actions\DeleteAction;
@@ -20,8 +21,6 @@ class MaintenanceWindowsRelationManager extends RelationManager
 
     protected static ?string $title = 'Maintenance';
 
-    protected static string|\BackedEnum|null $icon = 'heroicon-o-wrench-screwdriver';
-
     public function isReadOnly(): bool
     {
         return false;
@@ -30,7 +29,7 @@ class MaintenanceWindowsRelationManager extends RelationManager
     public function form(Schema $schema): Schema
     {
         return $schema->components([
-            TextInput::make('title')->required()->maxLength(255),
+            TextInput::make('title')->hintActions(Improve::actions())->required()->maxLength(255),
             TextInput::make('approved_by')->maxLength(255),
             DateTimePicker::make('starts_at')->required()->seconds(false),
             DateTimePicker::make('ends_at')->required()->seconds(false)->after('starts_at'),

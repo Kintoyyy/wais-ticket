@@ -21,6 +21,6 @@ class SharedNotes extends Page
 
     protected function getViewData(): array
     {
-        return ['notes' => TelcoNote::where('is_shared', true)->orderBy('title')->get()];
+        return ['notes' => TelcoNote::where('is_shared', true)->with('attachments')->orderBy('title')->get()];
     }
 }

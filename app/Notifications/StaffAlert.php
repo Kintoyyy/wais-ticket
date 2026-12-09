@@ -29,7 +29,7 @@ class StaffAlert extends Notification implements ShouldQueue
         return array_keys(array_filter([
             'database' => true,
             TelegramChannel::class => config('services.telegram.bot_token') && $notifiable->telegram_chat_id,
-            'mail' => $this->urgent && $notifiable->email_verified_at,
+            'mail' => $this->urgent && config('support.urgent_emails') && $notifiable->email_verified_at,
         ]));
     }
 

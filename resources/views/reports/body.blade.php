@@ -1,4 +1,4 @@
-{{-- Shared by the screen and the PDF, so it sticks to tables and plain styles. --}}
+{{-- The report on screen. The PDF is pdf.blade.php. --}}
 @php($d = $report->data)
 @php($time = fn (?int $m) => \App\Services\Reports\MonthlyReports::duration($m))
 @php($percent = fn (?int $p) => $p === null ? 'None yet' : $p.'%')

@@ -4,6 +4,7 @@ namespace App\Services\LibreNms;
 
 use App\Models\LibrenmsConnection;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 
 /** Reads one telco's LibreNMS. Only ever sends GET requests. */
@@ -14,6 +15,16 @@ class LibreNmsClient
 
     /** alert, acknowledged, worse, better, changed: everything except recovered. */
     private const OPEN_STATES = [1, 2, 3, 4, 5];
+
+    /** The graphs worth showing, in order. */
+    public const GRAPHS = [
+        'device_bits' => 'Traffic', 'device_processor' => 'Processor', 'device_mempool' => 'Memory', 'device_storage' => 'Disk',
+        'device_icmp_perf' => 'Ping', 'device_ping_perf' => 'Ping', 'device_temperature' => 'Temperature', 'device_uptime' => 'Uptime',
+    ];
+
+    public const LOGS = ['eventlog' => 'Events', 'syslog' => 'System log'];
+
+    private const MAX_GRAPH_BYTES = 3 * 1024 * 1024;
 
     public function __construct(private LibrenmsConnection $connection) {}
 
@@ -149,6 +160,71 @@ class LibreNmsClient
         return $found;
     }
 
+    /** Which graphs this device has. @return array<string, string> type => label */
+    public function graphs(int $deviceId): array
+    {
+        // Not listed by every version, but nearly every device has it.
+        $found = ['device_bits'];
+
+        foreach (['graphs', 'health'] as $list) {
+            try {
+                $found = [...$found, ...array_column($this->rows($this->get("devices/{$deviceId}/{$list}"), ['graphs']), 'name')];
+            } catch (LibreNmsException $e) {
+                // Plenty of devices have none. An unreachable server or a refused token is worth saying.
+                if (! in_array($e->status, [400, 404], true)) {
+                    throw $e;
+                }
+            }
+        }
+
+        // The last two are the new and old names of the same thing.
+        return array_unique(array_intersect_key(self::GRAPHS, array_flip(array_filter($found, 'is_string'))));
+    }
+
+    /** @return array{data: string, type: string} */
+    public function graph(int $deviceId, string $type, int $days, int $width, int $height): array
+    {
+        $response = $this->send("devices/{$deviceId}/{$type}", ['from' => now()->subDays($days)->timestamp, 'to' => now()->timestamp, 'width' => $width, 'height' => $height]);
+        $mime = strtolower(trim(explode(';', $response->header('Content-Type'))[0]));
+
+        if (! in_array($mime, ['image/png', 'image/svg+xml', 'image/gif'], true) || strlen($response->body()) > self::MAX_GRAPH_BYTES) {
+            throw new LibreNmsException('LibreNMS sent something that is not a graph.', $response->status());
+        }
+
+        return ['data' => $response->body(), 'type' => $mime];
+    }
+
+    /**
+     * What a device has logged, newest first.
+     *
+     * @return list<array{at: string, source: string, message: string, level: ?string}> Times are the server's own.
+     */
+    public function logs(int $deviceId, string $kind, int $limit): array
+    {
+        try {
+            $rows = $this->rows($this->get("logs/{$kind}/{$deviceId}", ['limit' => $limit, 'sortorder' => 'DESC']), ['logs']);
+        } catch (LibreNmsException $e) {
+            throw $e->status === 403 ? new LibreNmsException('The LibreNMS user we use is not allowed to read logs.', 403) : $e;
+        }
+
+        return array_map(fn (array $row) => [
+            'at' => (string) ($row['datetime'] ?? $row['timestamp'] ?? ''),
+            'source' => (string) ($row['program'] ?? ($row['type'] ?? '')),
+            'message' => mb_substr((string) ($row['message'] ?? $row['msg'] ?? ''), 0, 1000),
+            'level' => $this->level($kind === 'eventlog' ? (string) ($row['severity'] ?? '') : strtolower((string) ($row['priority'] ?? ''))),
+        ], $rows);
+    }
+
+    /** Events use numbers, where 5 is the worst. The system log uses words. */
+    private function level(string $level): ?string
+    {
+        return match (true) {
+            in_array($level, ['5', 'emerg', 'emergency', 'alert', 'crit', 'critical', 'err', 'error'], true) => 'Error',
+            in_array($level, ['4', 'warn', 'warning'], true) => 'Warning',
+            default => null,
+        };
+    }
+
     private function alertPath(string $style): string
     {
         return $style === 'legacy' ? 'alerts' : 'faults';
@@ -156,6 +232,17 @@ class LibreNmsClient
 
     /** @return array<string, mixed> */
     private function get(string $path, array $query = [], ?string $style = null): array
+    {
+        $body = $this->send($path, $query, $style)->json();
+
+        if (! is_array($body) || ($body['status'] ?? 'ok') !== 'ok') {
+            throw new LibreNmsException('That address did not answer like a LibreNMS API.');
+        }
+
+        return $body;
+    }
+
+    private function send(string $path, array $query = [], ?string $style = null): Response
     {
         $style ??= $this->connection->api_style;
         $token = $this->connection->api_token;
@@ -181,13 +268,7 @@ class LibreNmsClient
             }, $response->status());
         }
 
-        $body = $response->json();
-
-        if (! is_array($body) || ($body['status'] ?? 'ok') !== 'ok') {
-            throw new LibreNmsException('That address did not answer like a LibreNMS API.');
-        }
-
-        return $body;
+        return $response;
     }
 
     private function url(string $path): string

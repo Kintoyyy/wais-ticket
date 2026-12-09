@@ -12,8 +12,6 @@ use Carbon\CarbonInterface;
 /** Works out when a ticket's response and fix are due. */
 class SlaClock
 {
-    private const WARN_AT = 0.75;
-
     /** The company has the ball, or nobody does. Waiting on a vendor is still our time. */
     private const STOPPED = [TicketStatus::WaitingTelco, TicketStatus::Resolved, TicketStatus::Closed];
 
@@ -40,10 +38,12 @@ class SlaClock
         $stopped = $this->stoppedSeconds($ticket, $target->business_hours);
         $at = fn (int $minutes, float $share = 1) => $this->add($ticket->created_at, (int) ($minutes * 60 * $share) + $stopped, $target->business_hours);
 
+        $warnAt = config('support.late.warn_percent') / 100;
+
         return [
-            'response_warn' => $at($target->response_minutes, self::WARN_AT),
+            'response_warn' => $at($target->response_minutes, $warnAt),
             'response_due' => $at($target->response_minutes),
-            'resolve_warn' => $at($target->resolve_minutes, self::WARN_AT),
+            'resolve_warn' => $at($target->resolve_minutes, $warnAt),
             'resolve_due' => $at($target->resolve_minutes),
         ];
     }

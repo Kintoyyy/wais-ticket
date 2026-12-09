@@ -67,7 +67,7 @@ class HistoryLog extends Component
 
     /**
      * @param  array{kind: string, at: CarbonInterface, record: Model}  $entry
-     * @return array{key: string, at: CarbonInterface, badge: string, color: string, title: string, url: ?string, device: ?Asset, facts: string, note: ?string}
+     * @return array{key: string, at: CarbonInterface, badge: string, color: string, title: string, url: ?string, device: ?Asset, librenmsUrl: ?string, facts: string, note: ?string}
      */
     private function describe(array $entry): array
     {
@@ -110,6 +110,7 @@ class HistoryLog extends Component
             'facts' => implode(' · ', array_filter($details['facts'])),
             'deviceUrl' => ! $this->assetId && $details['device'] ? AssetResource::getUrl('view', ['record' => $details['device']]) : null,
             'ticket' => $details['ticket'] ?? null,
+            'librenmsUrl' => $kind === 'alert' ? $r->librenmsUrl('alerts') : $details['device']?->librenmsUrl(),
             'ticketUrl' => $ticketUrl(($details['ticket'] ?? null)?->id),
         ];
     }

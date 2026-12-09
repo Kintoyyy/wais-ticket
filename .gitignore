@@ -29,5 +29,7 @@ Homestead.json
 Homestead.yaml
 Thumbs.db
 /storage/backups
+/updates
+/.deployed
 /backups
 /.claude/settings.local.json

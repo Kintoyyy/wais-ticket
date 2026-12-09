@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Filament\Admin\Pages\SystemCheck;
 use App\Notifications\StaffAlert;
 use App\Services\Support\OnCall;
 use Illuminate\Console\Command;
@@ -34,7 +35,7 @@ class BackupRun extends Command
         } catch (Throwable $e) {
             report($e);
             $this->error($e->getMessage());
-            Notification::send($onCall->supervisors(), new StaffAlert('Last night\'s backup failed', 'Check the server log, then run the backup again.', url('/admin/system-check'), urgent: true));
+            Notification::send($onCall->supervisors(), new StaffAlert('Last night\'s backup failed', 'Check the server log, then run the backup again.', SystemCheck::getUrl(panel: 'admin'), urgent: true));
 
             return self::FAILURE;
         } finally {

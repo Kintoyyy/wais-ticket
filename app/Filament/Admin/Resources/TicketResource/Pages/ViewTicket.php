@@ -10,11 +10,13 @@ use App\Enums\Severity;
 use App\Enums\TicketStatus;
 use App\Enums\TicketType;
 use App\Filament\Admin\Resources\TicketResource;
+use App\Filament\Support\Improve;
 use App\Models\ChangeRequest;
 use App\Models\IssueType;
 use App\Models\Outage;
 use App\Models\Ticket;
 use App\Models\User;
+use App\Services\Pager\Pager;
 use App\Services\Support\ChangeApprovals;
 use App\Services\Support\Outages;
 use App\Services\Tickets\TicketService;
@@ -58,6 +60,9 @@ class ViewTicket extends ViewRecord
         $service = app(TicketService::class);
 
         return [
+            Action::make('acknowledge')->label('I\'m on it')->icon('heroicon-m-phone-x-mark')->color('danger')
+                ->visible(fn (Ticket $record) => Pager::isWaiting($record))
+                ->action(fn (Ticket $record) => $this->attempt(fn () => $service->acknowledge($record, auth()->user()), 'The phones will stop ringing')),
             Action::make('take')->label('Assign to me')->icon('heroicon-m-hand-raised')
                 ->visible(fn (Ticket $record) => $record->assignee_id !== auth()->id() && $record->status->isActive())
                 ->action(fn (Ticket $record) => $this->attempt(fn () => $service->assign($record, auth()->user(), auth()->user()), 'Assigned to you')),
@@ -100,14 +105,14 @@ class ViewTicket extends ViewRecord
                 Action::make('time')->label('Log time')->icon('heroicon-m-clock')
                     ->schema([
                         TextInput::make('minutes')->label('How many minutes?')->integer()->minValue(1)->maxValue(1440)->required(),
-                        TextInput::make('note')->label('What on?')->maxLength(255),
+                        TextInput::make('note')->hintActions(Improve::actions())->label('What on?')->maxLength(255),
                     ])
                     ->action(fn (array $data, Ticket $record) => $this->attempt(fn () => $service->logTime($record, (int) $data['minutes'], $data['note'] ?? null, auth()->user()), 'Time logged')),
                 Action::make('askApproval')->label('Ask for approval')->icon('heroicon-m-hand-thumb-up')
                     ->visible(fn (Ticket $record) => $record->status->isActive() && ! $this->pendingChange($record))
                     ->modalDescription('Their manager gets an email and answers in the portal. The company sees everything you write here.')
                     ->schema([
-                        TextInput::make('title')->label('What do you want to do?')->placeholder('Upgrade RouterOS on core-router')->required()->maxLength(255),
+                        TextInput::make('title')->hintActions(Improve::actions())->label('What do you want to do?')->placeholder('Upgrade RouterOS on core-router')->required()->maxLength(255),
                         ToggleButtons::make('risk')->inline()->required()->options(['low' => 'Low', 'medium' => 'Medium', 'high' => 'High'])->colors(['low' => 'success', 'medium' => 'warning', 'high' => 'danger']),
                         Textarea::make('plan')->label('The steps, and what they will notice')->rows(4)->required()->maxLength(5000),
                         Textarea::make('rollback_plan')->label('If it goes wrong, how do you undo it?')->rows(3)->required()->maxLength(5000),

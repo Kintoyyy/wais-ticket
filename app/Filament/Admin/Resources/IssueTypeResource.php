@@ -4,7 +4,9 @@ namespace App\Filament\Admin\Resources;
 
 use App\Enums\Role;
 use App\Enums\Severity;
+use App\Filament\Admin\Clusters\SettingsCluster;
 use App\Filament\Admin\Resources\IssueTypeResource\Pages;
+use App\Filament\Support\Improve;
 use App\Models\IssueType;
 use App\Models\User;
 use Filament\Forms\Components\Repeater;
@@ -27,7 +29,11 @@ class IssueTypeResource extends Resource
 
     protected static string|\BackedEnum|null $navigationIcon = 'heroicon-o-tag';
 
-    protected static string|\UnitEnum|null $navigationGroup = 'Settings';
+    protected static ?string $cluster = SettingsCluster::class;
+
+    protected static string|\UnitEnum|null $navigationGroup = 'Tickets';
+
+    protected static ?int $navigationSort = 2;
 
     protected static ?string $recordTitleAttribute = 'name';
 
@@ -37,7 +43,7 @@ class IssueTypeResource extends Resource
             Section::make('Issue')->columns(2)->schema([
                 TextInput::make('name')->required()->maxLength(255),
                 TextInput::make('slug')->required()->alphaDash()->unique(ignoreRecord: true)->disabledOn('edit')->helperText('A short fixed name. It cannot be changed later.'),
-                TextInput::make('description')->maxLength(255)->helperText('Shown to company staff when they choose an issue.')->columnSpanFull(),
+                TextInput::make('description')->hintActions(Improve::actions())->maxLength(255)->helperText('Shown to company staff when they choose an issue.')->columnSpanFull(),
                 Select::make('default_severity')->options(Severity::class)->required()->default('s3'),
                 TextInput::make('sort')->integer()->default(0),
                 Toggle::make('is_active')->label('Show this issue')->default(true),
@@ -51,7 +57,7 @@ class IssueTypeResource extends Resource
             ]),
             Section::make('Questions to ask')->schema([
                 Repeater::make('questions')->hiddenLabel()->columns(2)->defaultItems(0)->reorderable()->addActionLabel('Add a question')->schema([
-                    TextInput::make('label')->label('Question')->required()->maxLength(255),
+                    TextInput::make('label')->hintActions(Improve::actions())->label('Question')->required()->maxLength(255),
                     TextInput::make('key')->label('Short name')->required()->regex('/^[a-z][a-z0-9_]*$/')->distinct()->helperText('Lowercase, no spaces'),
                     Select::make('type')->options(['text' => 'Short answer', 'long' => 'Long answer', 'number' => 'Number', 'select' => 'Pick from a list'])->default('text')->required()->live(),
                     Toggle::make('required')->inline(false),

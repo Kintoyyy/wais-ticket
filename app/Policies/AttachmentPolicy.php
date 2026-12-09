@@ -3,6 +3,7 @@
 namespace App\Policies;
 
 use App\Models\Attachment;
+use App\Models\TelcoNote;
 use App\Models\Ticket;
 use App\Models\TicketMessage;
 use App\Models\User;
@@ -14,6 +15,12 @@ class AttachmentPolicy
     {
         if (! $user->is_active || $user->temporary_password_until || ! $user->hasVerifiedEmail()) {
             return false;
+        }
+
+        if ($attachment->telco_note_id) {
+            $note = TelcoNote::withoutGlobalScopes()->find($attachment->telco_note_id);
+
+            return $note !== null && $user->can('view', $note);
         }
 
         if ($user->isStaff()) {

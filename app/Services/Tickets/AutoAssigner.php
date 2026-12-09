@@ -13,7 +13,7 @@ class AutoAssigner
     /** The issue type's fixed person if available, otherwise its team's least busy available member. */
     public function pick(?IssueType $issueType): ?User
     {
-        if ($issueType === null) {
+        if ($issueType === null || ! config('support.tickets.auto_assign')) {
             return null;
         }
 

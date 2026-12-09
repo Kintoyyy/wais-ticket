@@ -18,10 +18,6 @@ return [
         'key' => env('POSTMARK_API_KEY'),
     ],
 
-    'resend' => [
-        'key' => env('RESEND_API_KEY'),
-    ],
-
     'ses' => [
         'key' => env('AWS_ACCESS_KEY_ID'),
         'secret' => env('AWS_SECRET_ACCESS_KEY'),
@@ -35,16 +31,31 @@ return [
         ],
     ],
 
-    /** Optional. Ticket and device details are sent to Anthropic when it is on. */
-    'anthropic' => [
+    /** Optional. When it is on, ticket and device details are sent to this service. Any that works like OpenAI's will do. */
+    'ai' => [
         'enabled' => (bool) env('AI_ENABLED', false),
-        'key' => env('ANTHROPIC_API_KEY'),
-        'model' => env('AI_MODEL', 'claude-opus-5-5'),
+        'key' => env('AI_API_KEY'),
+        'base_url' => rtrim(env('AI_BASE_URL', 'https://openrouter.ai/api/v1'), '/'),
+        'model' => env('AI_MODEL', 'openai/gpt-4o-mini'),
+        'companies' => true, // May companies use "Improve with AI"?
+        'instructions' => null,
         'daily_check' => (bool) env('AI_DAILY_CHECK', true),
+        'check_at' => '07:00',
     ],
 
     'telegram' => [
         'bot_token' => env('TELEGRAM_BOT_TOKEN'),
+    ],
+
+    /** Lets a push to GitHub update the server. Set up with: sudo ./deploy.sh auto-update */
+    'github' => [
+        'webhook_secret' => env('GITHUB_WEBHOOK_SECRET'),
+        'note' => env('UPDATES_PATH', storage_path('app')).'/update-requested',
+    ],
+
+    /** The free app that rings our phones. Can be our own server instead. */
+    'ntfy' => [
+        'url' => rtrim(env('NTFY_URL', 'https://ntfy.sh'), '/'),
     ],
 
 ];

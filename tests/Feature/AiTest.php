@@ -2,9 +2,11 @@
 
 use App\Enums\Role;
 use App\Filament\Admin\Resources\TicketResource;
+use App\Filament\Admin\Resources\TicketResource\Pages\CreateTicket;
 use App\Filament\Admin\Widgets\DeviceCheck;
 use App\Jobs\WriteAiNote;
 use App\Livewire\AiHelp;
+use App\Livewire\TicketConversation;
 use App\Models\AiNote;
 use App\Models\Asset;
 use App\Models\Telco;
@@ -13,6 +15,7 @@ use App\Models\User;
 use App\Notifications\StaffAlert;
 use App\Services\Ai\AiException;
 use App\Services\Ai\Assistant;
+use Filament\Actions\Testing\TestAction;
 use Filament\Facades\Filament;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
@@ -22,7 +25,7 @@ use Illuminate\Support\Facades\Notification;
 use function Pest\Livewire\livewire;
 
 beforeEach(function () {
-    config(['app.require_staff_mfa' => false, 'services.anthropic.enabled' => true, 'services.anthropic.key' => 'sk-test']);
+    config(['app.require_staff_mfa' => false, 'services.ai.enabled' => true, 'services.ai.key' => 'sk-test']);
     Notification::fake();
     Http::preventStrayRequests();
     Filament::setCurrentPanel('admin');
@@ -31,12 +34,12 @@ beforeEach(function () {
     $this->customer = User::factory()->forTelco($this->telco)->create(['name' => 'Juan Customer']);
     $this->ticket = Ticket::factory()->for($this->telco)->create(['subject' => 'VPN down']);
     $this->device = fn (array $data = [], ?Telco $telco = null) => Asset::create(['telco_id' => ($telco ?? $this->telco)->id, 'name' => 'core', 'os' => 'routeros', 'ip' => '192.0.2.77', ...$data]);
-    $this->answer = fn (array $result, string $stop = 'end_turn') => Http::fake(['api.anthropic.com/*' => Http::response(['stop_reason' => $stop, 'content' => [['type' => 'thinking', 'thinking' => ''], ['type' => 'text', 'text' => json_encode($result)]]])]);
+    $this->answer = fn (array $result, string $stop = 'stop') => Http::fake(['openrouter.ai/api/v1/chat/completions' => Http::response(['choices' => [['finish_reason' => $stop, 'message' => ['content' => json_encode($result)]]]])]);
     $this->actingAs($this->supervisor);
 });
 
 it('stays off unless it is turned on and has a key', function (bool $enabled, ?string $key) {
-    config(['services.anthropic.enabled' => $enabled, 'services.anthropic.key' => $key]);
+    config(['services.ai.enabled' => $enabled, 'services.ai.key' => $key]);
     ($this->device)();
 
     $this->get(TicketResource::getUrl('view', ['record' => $this->ticket]))->assertOk()->assertDontSee('Summarize this ticket');
@@ -52,7 +55,7 @@ it('summarizes a ticket', function () {
     livewire(AiHelp::class, ['record' => $this->ticket])->assertSee('Summarize this ticket')->call('start')
         ->assertSee('The <b>VPN</b> is down.')->assertSee('Check the tunnel')->assertSee('Check before acting');
 
-    Http::assertSent(fn (Request $r) => $r->header('x-api-key') === ['sk-test'] && $r['model'] === 'claude-opus-5-5' && $r['output_config']['format']['type'] === 'json_schema');
+    Http::assertSent(fn (Request $r) => $r->header('Authorization') === ['Bearer sk-test'] && $r['model'] === 'openai/gpt-4o-mini' && $r['response_format']['type'] === 'json_schema' && $r['provider']['require_parameters']);
 });
 
 it('sends roles instead of names, and no passwords', function () {
@@ -62,7 +65,7 @@ it('sends roles instead of names, and no passwords', function () {
     app(Assistant::class)->look($this->ticket);
 
     Http::assertSent(function (Request $request) {
-        $content = $request['messages'][0]['content'];
+        $content = $request['messages'][1]['content'];
 
         return ! str_contains($content, 'hunter2') && ! str_contains($content, 'Juan Customer') && str_contains($content, 'the company') && substr_count($content, '</data>') === 1;
     });
@@ -73,7 +76,7 @@ it('checks a device without sending its address', function () {
 
     livewire(AiHelp::class, ['record' => ($this->device)()])->call('start')->assertSee('Memory is filling up')->assertSee('Keep an eye on it');
 
-    Http::assertSent(fn (Request $request) => ! str_contains($request['messages'][0]['content'], '192.0.2.77'));
+    Http::assertSent(fn (Request $request) => ! str_contains($request['messages'][1]['content'], '192.0.2.77'));
 });
 
 it('checks every company\'s devices and tells supervisors only about new problems', function () {
@@ -101,10 +104,21 @@ it('explains what went wrong', function (Closure $fake, string $message) {
     'busy' => [fn () => Http::fake(['*' => Http::response([], 429)]), 'too many requests'],
     'down' => [fn () => Http::fake(['*' => Http::response([], 529)]), 'not available'],
     'slow' => [fn () => Http::fake(['*' => fn () => throw new ConnectionException('x')]), 'too long'],
-    'declined' => [fn () => ($this->answer)([], 'refusal'), 'declined'],
-    'cut off' => [fn () => ($this->answer)(['summary' => 'x', 'next_steps' => []], 'max_tokens'), 'incomplete'],
+    'no credit' => [fn () => Http::fake(['*' => Http::response([], 402)]), 'run out of credit'],
+    'problem inside the answer' => [fn () => Http::fake(['*' => Http::response(['error' => ['code' => 429, 'message' => 'x']])]), 'too many requests'],
+    'bad Google key' => [fn () => Http::fake(['*' => Http::response([['error' => ['code' => 400, 'message' => 'API key not valid.']]], 400)]), 'key was refused'],
+    'declined' => [fn () => ($this->answer)([], 'content_filter'), 'declined'],
+    'cut off' => [fn () => ($this->answer)(['summary' => 'x', 'next_steps' => []], 'length'), 'incomplete'],
     'nonsense' => [fn () => ($this->answer)(['other' => 1]), 'incomplete'],
 ]);
+
+it('works with Google Gemini', function () {
+    config(['services.ai.base_url' => Assistant::GEMINI, 'services.ai.model' => 'gemini-3.1-flash-lite']);
+    Http::fake(['generativelanguage.googleapis.com/v1beta/openai/chat/completions' => Http::response(['choices' => [['finish_reason' => 'stop', 'message' => ['content' => "```json\n{\"summary\":\"x\",\"next_steps\":[]}\n```"]]]])]);
+
+    expect(app(Assistant::class)->look($this->ticket))->toBe(['summary' => 'x', 'next_steps' => []]);
+    Http::assertSent(fn (Request $r) => $r['model'] === 'gemini-3.1-flash-lite' && ! isset($r['provider']));
+});
 
 it('keeps the last good answer when a new one fails', function () {
     AiNote::factory()->create(['subject_id' => $this->ticket->id, 'result' => ['summary' => 'Old answer', 'next_steps' => []]]);
@@ -140,4 +154,60 @@ it('marks the answer failed when the job dies', function () {
     (new WriteAiNote($note))->failed(null);
 
     expect($note->fresh()->state)->toBe(AiNote::FAILED);
+});
+
+it('suggests better wording for a reply, and sends nothing', function () {
+    ($this->answer)(['text' => 'We fixed the VPN.']);
+
+    livewire(TicketConversation::class, ['record' => $this->ticket])->set('data.body', 'vpn ok na')
+        ->call('mountAction', 'improve')->assertDispatched('text-improved', path: 'data.body', before: 'vpn ok na', after: 'We fixed the VPN.')
+        ->assertSet('mountedActions', []);
+
+    expect($this->ticket->messages()->count())->toBe(0);
+});
+
+it('puts the button on other text boxes', function () {
+    ($this->answer)(['text' => 'Better']);
+
+    livewire(CreateTicket::class)->fillForm(['description' => 'bad'])
+        ->callAction(TestAction::make('improve')->schemaComponent('description'))->assertDispatched('text-improved', path: 'data.description', before: 'bad', after: 'Better');
+});
+
+it('keeps passwords and our own instructions out of it', function () {
+    config(['services.ai.instructions' => 'Site A is ours']);
+    ($this->answer)(['text' => 'The password: [hidden 1] works.']);
+
+    expect(app(Assistant::class)->improve('password: hunter2 gumagana'))->toBe('The password: hunter2 works.');
+    Http::assertSent(fn (Request $r) => ! str_contains($r->body(), 'hunter2') && ! str_contains($r->body(), 'Site A'));
+});
+
+it('never loses a password it hid', function () {
+    ($this->answer)(['text' => 'It works.']);
+
+    app(Assistant::class)->improve('password: hunter2 gumagana');
+})->throws(AiException::class, 'incomplete');
+
+it('lets companies improve their wording unless that is off', function () {
+    Filament::setCurrentPanel('portal');
+    $this->actingAs($this->customer);
+    ($this->answer)(['text' => 'Better']);
+    $chat = fn () => livewire(TicketConversation::class, ['record' => $this->ticket])->set('data.body', 'bad');
+
+    $chat()->call('mountAction', 'improve')->assertDispatched('text-improved');
+    config(['services.ai.companies' => false]);
+    $chat()->assertDontSee('Improve with AI')->call('mountAction', 'improve')->assertNotDispatched('text-improved');
+
+    Http::assertSentCount(1);
+});
+
+it('asks nothing when there is nothing to improve, or too often', function () {
+    ($this->answer)(['text' => 'Better']);
+    $chat = livewire(TicketConversation::class, ['record' => $this->ticket])->call('mountAction', 'improve')->assertNotified('Write something first')->set('data.body', 'bad');
+
+    foreach (range(1, 12) as $i) {
+        $chat->call('mountAction', 'improve');
+    }
+
+    $chat->assertNotified('You have used this a lot');
+    Http::assertSentCount(10);
 });

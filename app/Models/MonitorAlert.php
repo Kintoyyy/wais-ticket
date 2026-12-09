@@ -22,6 +22,12 @@ class MonitorAlert extends Model
         ];
     }
 
+    /** Where to see the device in the company's own LibreNMS. */
+    public function librenmsUrl(string $tab = ''): ?string
+    {
+        return $this->getRelationValue('connection')?->deviceUrl($this->device_id, $tab);
+    }
+
     public function asset(): BelongsTo
     {
         return $this->belongsTo(Asset::class);

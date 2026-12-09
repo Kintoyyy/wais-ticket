@@ -29,7 +29,7 @@ class IssueQuestions
                 'select' => Select::make($name)->options(array_combine($q['options'] ?? [], $q['options'] ?? [])),
                 'long' => Textarea::make($name)->rows(3)->maxLength(5000),
                 'number' => TextInput::make($name)->numeric()->minValue(0),
-                default => TextInput::make($name)->maxLength(255),
+                default => TextInput::make($name)->hintActions(Improve::actions())->maxLength(255),
             };
 
             return $field->label($q['label'])->required((bool) ($q['required'] ?? false))

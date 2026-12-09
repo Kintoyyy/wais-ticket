@@ -36,6 +36,8 @@ class Ticket extends Model
             'source' => TicketSource::class,
             'close_reason' => CloseReason::class,
             'answers' => 'array',
+            'urgent_since' => 'datetime',
+            'acknowledged_at' => 'datetime',
             'first_responded_at' => 'datetime',
             'resolved_at' => 'datetime',
             'closed_at' => 'datetime',
@@ -100,6 +102,17 @@ class Ticket extends Model
     public function createdBy(): BelongsTo
     {
         return $this->belongsTo(User::class, 'created_by_id')->withTrashed();
+    }
+
+    /** Who said they were on it, when it was urgent. */
+    public function acknowledgedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'acknowledged_by_id')->withTrashed();
+    }
+
+    public function pagerCalls(): HasMany
+    {
+        return $this->hasMany(PagerCall::class);
     }
 
     public function site(): BelongsTo

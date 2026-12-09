@@ -4,17 +4,28 @@ use App\Enums\NoteCategory;
 use App\Enums\Role;
 use App\Enums\TicketSource;
 use App\Enums\TicketStatus;
+use App\Filament\Admin\Resources\TelcoResource\Pages\ViewTelco;
+use App\Filament\Admin\Resources\TelcoResource\RelationManagers\ContactsRelationManager;
+use App\Filament\Portal\Resources\ContactResource\Pages\ManageContacts;
 use App\Filament\Portal\Resources\PersonResource\Pages as PersonPages;
 use App\Filament\Portal\Resources\TicketResource\Pages as TicketPages;
 use App\Livewire\TicketConversation;
 use App\Models\Asset;
 use App\Models\IssueType;
 use App\Models\Telco;
+use App\Models\TelcoContact;
 use App\Models\TelcoNote;
 use App\Models\Ticket;
 use App\Models\User;
+use App\Notifications\StaffAlert;
+use App\Services\Companies\ContactRemoval;
 use App\Services\Tickets\TicketService;
+use Filament\Actions\CreateAction;
+use Filament\Actions\EditAction;
+use Filament\Actions\Testing\TestAction;
 use Filament\Facades\Filament;
+use Filament\Notifications\DatabaseNotification;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Storage;
@@ -39,7 +50,7 @@ beforeEach(function () {
 
 it('opens every page', function (string $path) {
     $this->actingAs($this->manager)->get('/portal'.str_replace('{ticket}', (string) $this->ticket->id, $path))->assertOk();
-})->with(['/tickets', '/tickets/create', '/tickets/{ticket}', '/notes', '/reports', '/staff', '/staff/create', '/profile']);
+})->with(['/tickets', '/tickets/create', '/tickets/{ticket}', '/notes', '/reports', '/staff', '/staff/create', '/contacts', '/profile']);
 
 it('sends people to sign in, and keeps out staff and anyone switched off', function () {
     $this->actingAs($this->agent)->get('/portal/tickets')->assertForbidden();
@@ -161,3 +172,56 @@ it('finds tickets by number', function () {
     livewire(TicketPages\ListTickets::class)->searchTable($this->ticket->number)->assertCanSeeTableRecords([$this->ticket]);
     livewire(TicketPages\ListTickets::class)->searchTable($this->foreign->number)->assertCanNotSeeTableRecords([$this->foreign]);
 });
+
+it('lets managers keep their own company\'s contacts, without seeing our notes about them', function () {
+    $contact = fn (Telco $telco) => TelcoContact::withoutEvents(fn () => TelcoContact::create(['telco_id' => $telco->id, 'name' => 'Old', 'instructions' => 'OUR PRIVATE REMARK']));
+    [$ours, $theirs] = [$contact($this->telco), $contact($this->other)];
+    $this->actingAs($this->manager);
+
+    $page = livewire(ManageContacts::class)->assertCanSeeTableRecords([$ours])->assertCanNotSeeTableRecords([$theirs])->assertDontSee('OUR PRIVATE REMARK')
+        ->callAction(CreateAction::class, ['name' => 'Maria NOC', 'phone' => '0917 000 0000', 'telco_id' => $this->other->id])->assertHasNoFormErrors();
+    expect(TelcoContact::firstWhere('name', 'Maria NOC'))->telco_id->toBe($this->telco->id)->escalation_level->toBe(1);
+
+    $page->callAction(TestAction::make(EditAction::class)->table($ours), ['name' => 'New'])->assertHasNoFormErrors();
+    expect($ours->fresh())->name->toBe('New')->instructions->toBe('OUR PRIVATE REMARK');
+    expect($this->manager->can('update', $theirs))->toBeFalse()->and($this->manager->can('delete', $theirs))->toBeFalse();
+
+    $page->mountAction(TestAction::make(EditAction::class)->table($ours));
+    expect(json_encode($page->get('mountedActions')))->not->toContain('OUR PRIVATE REMARK');
+});
+
+it('shows contacts only to managers', function () {
+    $this->get('/portal/contacts')->assertForbidden();
+    expect($this->user->can('create', TelcoContact::class))->toBeFalse();
+});
+
+it('lets managers only ask us to delete a contact, and only one they added', function () {
+    $contact = fn (array $extra) => TelcoContact::create(['telco_id' => $this->telco->id, 'name' => 'Maria', ...$extra]);
+    [$ours, $theirs] = [$contact([]), $contact(['added_by_company' => true])];
+    $boss = User::factory()->role(Role::Supervisor)->create();
+    $this->actingAs($this->manager);
+    $ask = fn (TelcoContact $record) => TestAction::make('askToDelete')->table($record);
+
+    $page = livewire(ManageContacts::class)->assertActionHidden($ask($ours))->callAction($ask($theirs), ['reason' => 'She left'])->assertActionHidden($ask($theirs));
+    expect($theirs->fresh())->delete_asked_by_id->toBe($this->manager->id)->delete_reason->toBe('She left')
+        ->and($this->manager->can('delete', $theirs))->toBeFalse()->and($this->manager->can('delete', $ours))->toBeFalse();
+    Notification::assertSentTo($boss, StaffAlert::class, fn (StaffAlert $alert) => str_contains($alert->body, 'Maria. She left'));
+
+    // Adding one through the page counts as theirs.
+    $page->callAction(CreateAction::class, ['name' => 'Jun']);
+    expect(TelcoContact::firstWhere('name', 'Jun')->added_by_company)->toBeTrue();
+
+    expect(fn () => app(ContactRemoval::class)->ask($ours, null, $this->manager))->toThrow(AuthorizationException::class);
+});
+
+it('lets us keep or delete a contact they asked about', function (string $choice) {
+    Filament::setCurrentPanel('admin');
+    $contact = TelcoContact::create(['telco_id' => $this->telco->id, 'name' => 'Maria', 'added_by_company' => true, 'delete_asked_at' => now(), 'delete_asked_by_id' => $this->manager->id]);
+    $this->actingAs(User::factory()->role(Role::Supervisor)->create());
+
+    livewire(ContactsRelationManager::class, ['ownerRecord' => $this->telco, 'pageClass' => ViewTelco::class])
+        ->assertSee('Asked to delete')->callAction(TestAction::make($choice)->table($contact))->assertHasNoFormErrors();
+
+    expect($contact->fresh()?->delete_asked_at)->toBeNull()->and($contact->fresh() === null)->toBe($choice === 'delete');
+    Notification::assertSentTo($this->manager, DatabaseNotification::class);
+})->with(['keep', 'delete']);

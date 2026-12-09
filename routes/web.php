@@ -1,10 +1,14 @@
 <?php
 
 use App\Http\Controllers\AttachmentController;
+use App\Http\Controllers\DeviceGraphController;
+use App\Http\Controllers\GithubWebhookController;
 use App\Http\Controllers\LatestAlertController;
+use App\Http\Controllers\PagerAnswerController;
 use App\Http\Controllers\PaymentProofController;
 use App\Http\Controllers\ReportController;
 use App\Http\Controllers\StatementController;
+use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Support\Facades\Route;
 
 Route::redirect('/', '/portal');
@@ -28,3 +32,17 @@ Route::get('/payments/{transaction}/proof', PaymentProofController::class)
 Route::get('/alerts/latest', LatestAlertController::class)
     ->middleware('auth')
     ->name('alerts.latest');
+
+Route::get('/devices/{asset}/graphs/{type}', DeviceGraphController::class)
+    ->middleware('auth')
+    ->name('devices.graph');
+
+Route::post('/pager/{call}', PagerAnswerController::class)
+    ->middleware(['signed:relative', 'throttle:30,1'])
+    ->withoutMiddleware(PreventRequestForgery::class)
+    ->name('pager.answer');
+
+Route::post('/github/webhook', GithubWebhookController::class)
+    ->withoutMiddleware('web')
+    ->middleware('throttle:60,1')
+    ->name('github.webhook');

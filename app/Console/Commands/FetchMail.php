@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Filament\Admin\Pages\SystemCheck;
 use App\Models\InboundEmail;
 use App\Notifications\StaffAlert;
 use App\Services\Mail\InboundMail;
@@ -69,7 +70,7 @@ class FetchMail extends Command
         $since = Cache::rememberForever('mail.failing_since', fn () => now()->timestamp);
 
         if ($since <= now()->subMinutes(self::WARN_AFTER_MINUTES)->timestamp && Cache::add('mail.warned', true, now()->addHours(6))) {
-            Notification::send($onCall->supervisors(), new StaffAlert('The support mailbox cannot be read', 'New emails are not becoming tickets. Check the mailbox yourself for now.', url('/admin/system-check'), urgent: true));
+            Notification::send($onCall->supervisors(), new StaffAlert('The support mailbox cannot be read', 'New emails are not becoming tickets. Check the mailbox yourself for now.', SystemCheck::getUrl(panel: 'admin'), urgent: true));
         }
     }
 }

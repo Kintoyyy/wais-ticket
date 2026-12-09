@@ -54,7 +54,7 @@ class SetPassword extends SimplePage
                         $fail('Choose a different password from the temporary one.');
                     }
                 }])
-                ->helperText('At least 10 characters.')
+                ->helperText(fn () => 'At least '.config('support.passwords.min').' characters.')
                 ->same('password_confirmation')->validationMessages(['same' => 'The two passwords do not match.']),
             TextInput::make('password_confirmation')->label('Type it again')->password()->revealable()->required()
                 ->autocomplete('new-password')->dehydrated(false),
