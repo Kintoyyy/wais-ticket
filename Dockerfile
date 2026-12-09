@@ -1,4 +1,4 @@
-# Two images from one build: "app" runs PHP, "web" serves the site and gets its HTTPS certificate.
+# Two images from one build: "app" runs PHP, "web" serves the site.
 FROM ubuntu:24.04 AS app
 
 ENV DEBIAN_FRONTEND=noninteractive

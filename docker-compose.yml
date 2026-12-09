@@ -21,18 +21,12 @@ x-app: &app
     options: { max-size: 10m, max-file: "5" }
 
 services:
-  # The site itself, with a free HTTPS certificate that renews by itself.
+  # The site itself, on http://127.0.0.1:8000 for cloudflared. Nothing outside this server can reach it directly.
   web:
     image: wais-ticket-web
     build: { context: ., target: web, labels: { wais-ticket: "yes" } }
     restart: unless-stopped
-    ports: ["80:80", "443:443", "443:443/udp"]
-    environment:
-      DOMAIN: ${DOMAIN:?Run ./deploy.sh}
-      ACME_EMAIL: ${ACME_EMAIL:?Run ./deploy.sh}
-    volumes:
-      - certificates:/data
-      - caddy-config:/config
+    ports: ["${HTTP_LISTEN:-127.0.0.1:8000}:8000"]
     depends_on: [app, live]
     logging: *logging
 
@@ -65,6 +59,8 @@ services:
   db:
     image: mysql:8.4
     restart: unless-stopped
+    # Saves about 200 MB of memory.
+    command: mysqld --performance-schema=OFF
     environment:
       MYSQL_DATABASE: ${DB_DATABASE:?Run ./deploy.sh}
       MYSQL_USER: ${DB_USERNAME:?Run ./deploy.sh}
@@ -84,5 +80,3 @@ services:
 volumes:
   uploads:
   database:
-  certificates:
-  caddy-config:

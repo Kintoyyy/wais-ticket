@@ -1,8 +1,16 @@
+# Plain HTTP. cloudflared, or whatever else is in front, provides the HTTPS.
 {
-	email {$ACME_EMAIL}
+	auto_https off
+	servers {
+		# Believe what it says about who is visiting, and whether they use HTTPS.
+		trusted_proxies static private_ranges
+	}
 }
 
-{$DOMAIN} {
+:8000 {
+	@insecure header X-Forwarded-Proto http
+	redir @insecure https://{host}{uri}
+
 	root * /app/public
 	encode zstd gzip
 	request_body {

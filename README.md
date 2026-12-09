@@ -22,8 +22,7 @@ Built with Laravel 13 and Filament 5. It needs PHP 8.3, and MySQL when running f
 You need:
 
 - A Linux server with at least 2 GB of memory. Ubuntu 24.04 works well.
-- A domain name, such as `tickets.example.com`, pointing to the server's public IP address.
-- Ports 80 and 443 open, and not used by another web server.
+- A domain name on Cloudflare, such as `tickets.example.com`. No ports need to be open.
 
 **1. Download Wais Ticket**
 
@@ -47,9 +46,15 @@ gh repo clone Kintoyyy/wais-ticket && cd wais-ticket
 sudo ./deploy.sh
 ```
 
-It installs Docker if needed, asks for your domain name and email address, then builds and starts everything. The first time takes a few minutes. The HTTPS certificate is free and renews by itself.
+It installs Docker if needed, asks for your domain name, then builds and starts everything at `http://127.0.0.1:8000`. The first time takes a few minutes.
 
-**3. Create your admin account**
+**3. Connect Cloudflare**
+
+Install [cloudflared](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/) on the same server, and point your domain to `http://127.0.0.1:8000`. Cloudflare provides the HTTPS.
+
+If cloudflared runs on another machine or in its own container, add `HTTP_LISTEN=0.0.0.0:8000` to `.env` and run `sudo ./deploy.sh` again. Anyone on the same network can then reach that port, so block it in your firewall.
+
+**4. Create your admin account**
 
 ```bash
 sudo docker compose exec -u www-data app php artisan people:create-admin
@@ -57,7 +62,7 @@ sudo docker compose exec -u www-data app php artisan people:create-admin
 
 Then sign in at `https://your-domain/admin`.
 
-**4. Keep two secrets somewhere safe**
+**5. Keep two secrets somewhere safe**
 
 Copy `APP_KEY` and `BACKUP_PASSWORD` from the `.env` file into your password vault. Without them, backups can't be opened and saved passwords, API keys and LibreNMS tokens can't be read. If you change the backup password in **Settings**, copy the new one too.
 
@@ -171,7 +176,7 @@ sudo docker compose logs --tail 100
 
 | Problem | Try |
 |---|---|
-| The site doesn't open | Check that the domain points to the server and ports 80 and 443 are open, then look at `sudo docker compose logs web` |
+| The site doesn't open | Run `curl -I http://127.0.0.1:8000/up` on the server. If that answers, check cloudflared. If not, look at `sudo docker compose logs web app` |
 | Emails aren't sent | Open **Settings → Email** and press **Save and send me a test** |
 | No alerts on an iPhone | Add Wais Ticket to the Home Screen, open it from there, then choose **Alerts on this device** in your menu |
 | Someone is locked out | Open **People** in the admin panel and reset their password |

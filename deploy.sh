@@ -3,7 +3,7 @@
 #
 #   sudo ./deploy.sh
 #
-# The first time, it asks for your domain name and email address. See README.md.
+# The first time, it asks for your domain name. See README.md.
 #
 #   sudo ./deploy.sh auto-update
 #
@@ -69,15 +69,12 @@ prepare() {
 
 # Makes the settings file, with passwords of its own.
 first_time() {
-    local domain=${DOMAIN:-} email=${ACME_EMAIL:-}
+    local domain=${DOMAIN:-}
     [[ -n $domain ]] || read -rp 'Domain name, such as tickets.example.com: ' domain
-    [[ -n $email ]] || read -rp 'Your email, for warnings about the HTTPS certificate: ' email
     [[ $domain =~ ^[a-z0-9.-]+\.[a-z]{2,}$ ]] || fail "\"$domain\" is not a domain name."
-    [[ $email == *@*.* ]] || fail "\"$email\" is not an email address."
 
     (umask 077 && cp .env.example .env.new && chmod 600 .env.new)
     set_env DOMAIN "$domain"
-    set_env ACME_EMAIL "$email"
     set_env APP_ENV production
     set_env APP_DEBUG false
     set_env APP_URL "https://$domain"
@@ -183,7 +180,6 @@ from_github() {
     if [[ -f .deployed && $(< .deployed) == "$(repo rev-parse HEAD)" ]]; then
         say 'Nothing new'
     else
-        # Run as a new script, because it may have just changed.
         ./deploy.sh
     fi
 }
@@ -205,10 +201,21 @@ deploy() {
         first_time
     elif follows_github; then
         say 'Getting the newest version'
+        local before
+        before=$(repo rev-parse HEAD)
         repo pull --ff-only
+
+        # This script may have just changed too, so start it again.
+        if [[ $(repo rev-parse HEAD) != "$before" ]]; then
+            exec "$BASH" deploy.sh "${ARGUMENTS[@]}"
+        fi
     fi
 
     mkdir -p updates
+
+    if (( $(awk '/^(MemTotal|SwapTotal)/ { n += $2 } END { print int(n / 1024) }' /proc/meminfo) < 1800 )); then
+        say 'This server has less than 2 GB of memory, so it may fail or be slow'
+    fi
 
     say 'Building'
     docker compose build --pull
@@ -230,22 +237,24 @@ deploy() {
     docker compose up -d --force-recreate --no-deps app queue alerts scheduler live web
 
     say 'Checking'
-    local domain
-    domain=$(setting DOMAIN)
+    local address
+    address=$(setting HTTP_LISTEN)
+    address=${address:-8000}
+    address=127.0.0.1:${address##*:}
 
     for _ in {1..30}; do
-        if curl -fsS -o /dev/null --max-time 5 --resolve "$domain:443:127.0.0.1" "https://$domain/up" 2> /dev/null; then
+        if curl -fsS -o /dev/null --max-time 5 "http://$address/up" 2> /dev/null; then
             installed
-            printf '\nWais Ticket is running at https://%s/admin\n' "$domain"
-            printf '\nNo account yet? Create the first admin:\n  docker compose exec -u www-data app php artisan people:create-admin\n'
+            printf '\nWais Ticket is running at http://%s\n' "$address"
+            printf 'Point cloudflared there, then open https://%s/admin\n' "$(setting DOMAIN)"
+            printf '\nNo account yet? Create the first admin:\n  sudo docker compose exec -u www-data app php artisan people:create-admin\n'
             return
         fi
         sleep 4
     done
 
-    fail "It started, but https://$domain does not answer yet.
-Check that the domain points to this server and that ports 80 and 443 are open, then see what is wrong with:
-  docker compose logs --tail 50 web app"
+    fail "It started, but http://$address does not answer. See what is wrong with:
+  sudo docker compose logs --tail 50 web app"
 }
 
 # Remembers which version this is, and removes the one it replaced.
@@ -261,6 +270,8 @@ installed() {
     report "done" "$version" || true
     docker image prune -f --filter label=wais-ticket > /dev/null || true
 }
+
+ARGUMENTS=("$@")
 
 main() {
     cd "$(dirname "${BASH_SOURCE[0]}")"
