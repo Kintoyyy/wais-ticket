@@ -69,6 +69,8 @@
             .wt-files a.wt-file { padding: .375rem .75rem; border: 1px solid currentColor; border-radius: .5rem; font-size: .8125rem; }
             .fp-stage { height: 70dvh; display: grid; place-items: center; border-radius: .5rem; background: rgb(128 128 128 / .1); overflow: hidden; position: relative; }
             .fp-stage > img, .fp-stage > video { max-width: 100%; max-height: 70dvh; object-fit: contain; }
+            /* Graphs are see-through, with dark text. */
+            .fp-stage > img, .wt-files img { background: #fff; }
             .fp-stage > iframe, .fp-stage > .fp-code { width: 100%; height: 100%; border: 0; min-width: 0; }
             .fp-code { position: absolute; inset: 0; text-align: left; }
             .fp-bar { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .75rem; align-items: center; }

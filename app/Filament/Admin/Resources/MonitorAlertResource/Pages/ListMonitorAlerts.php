@@ -8,4 +8,6 @@ use Filament\Resources\Pages\ListRecords;
 class ListMonitorAlerts extends ListRecords
 {
     protected static string $resource = MonitorAlertResource::class;
+
+    protected static ?string $title = 'Alerts and faults';
 }

@@ -204,7 +204,8 @@ it('sends Telegram alerts only when set up, and never leaks the token', function
     $ticket = ($this->file)();
     $agent = $ticket->assignee;
     $alert = new TicketAlert($ticket, 'assigned');
-    expect($alert->via($agent))->toBe(['database']);
+    expect($alert->via($agent))->toBe(['database', 'mail'])->and((string) $alert->toMail($agent)->render())->toContain($ticket->number)
+        ->and((new TicketAlert($ticket, 'replied'))->via($agent))->toBe(['database']);
 
     config(['services.telegram.bot_token' => 'TOPSECRET']);
     $agent->update(['telegram_chat_id' => '42']);

@@ -19,10 +19,10 @@ class EditPerson extends EditRecord
     protected function getHeaderActions(): array
     {
         return [
-            Action::make('verify')->label('Send verification email')->color('gray')
+            Action::make('verify')->label(fn (User $record) => $record->canBeInvited() ? 'Email invite again' : 'Send verification email')->color('gray')
                 ->visible(fn (User $record) => $record->is_active && ! $record->email_verified_at)
                 ->action(function (User $record): void {
-                    app(UserAccounts::class)->sendVerification($record);
+                    app(UserAccounts::class)->sendVerification($record, auth()->user());
                     Notification::make()->success()->title("Sent to {$record->email}")->send();
                 }),
             Action::make('resetPassword')->label('Reset password')->icon('heroicon-m-key')->color('gray')->requiresConfirmation()

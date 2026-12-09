@@ -26,6 +26,11 @@ class AlertTicketService
     /** An alert can slip between two state queries, so one missed fetch is not yet a recovery. */
     private const MISSED_SECONDS = 90;
 
+    /** How LibreNMS marks an alert someone has seen. */
+    private const ACKNOWLEDGED = 2;
+
+    private const MOST_LISTED = 100;
+
     public function __construct(private TicketService $tickets) {}
 
     /**
@@ -51,6 +56,63 @@ class AlertTicketService
         });
     }
 
+    /**
+     * One ticket for each company. Anything already on a ticket is left there.
+     *
+     * @param  Collection<int, MonitorAlert>  $alerts
+     * @param  array{subject?: ?string, severity?: mixed}  $data
+     * @return Collection<int, Ticket>
+     */
+    public function createFromAlerts(Collection $alerts, User $actor, array $data = []): Collection
+    {
+        return DB::transaction(fn () => $this->free($alerts)->get()->groupBy('telco_id')->toBase()->map(function (Collection $group) use ($actor, $data): Ticket {
+            $devices = $group->unique('device_id')->count();
+
+            return $this->createTicket($group, $actor, array_filter([
+                'subject' => ($data['subject'] ?? null) ?: ($devices > 1 ? "{$group->count()} LibreNMS alerts on {$devices} devices" : null),
+                'severity' => $data['severity'] ?? null,
+                // They decided what belongs together, so nothing else joins by itself.
+            ]) + ['answers' => null]);
+        })->values());
+    }
+
+    /**
+     * Anything from another company, or already on a ticket, is left where it is.
+     *
+     * @param  Collection<int, MonitorAlert>  $alerts
+     * @return int how many were added
+     */
+    public function addToTicket(Collection $alerts, Ticket $ticket): int
+    {
+        return DB::transaction(function () use ($alerts, $ticket): int {
+            $added = $this->free($alerts)->where('telco_id', $ticket->telco_id)->get();
+
+            if ($added->isNotEmpty()) {
+                $added->each->update(['ticket_id' => $ticket->id]);
+                $this->post($ticket, "LibreNMS: added to this ticket\n".$this->describe($added));
+            }
+
+            return $added->count();
+        });
+    }
+
+    /** Hidden until it recovers and happens again. Nothing changes in LibreNMS. @param Collection<int, MonitorAlert> $alerts */
+    public function dismiss(Collection $alerts, User $actor): void
+    {
+        MonitorAlert::whereKey($alerts->modelKeys())->whereNull('dismissed_at')->update(['dismissed_at' => now(), 'dismissed_by_id' => $actor->id]);
+    }
+
+    /** @param Collection<int, MonitorAlert> $alerts */
+    public function bringBack(Collection $alerts): void
+    {
+        MonitorAlert::whereKey($alerts->modelKeys())->update(['dismissed_at' => null, 'dismissed_by_id' => null]);
+    }
+
+    private function free(Collection $alerts): Builder
+    {
+        return MonitorAlert::with('asset')->whereKey($alerts->modelKeys())->whereNull('ticket_id')->orderBy('raised_at')->orderBy('id')->lockForUpdate();
+    }
+
     private function recordOpen(LibrenmsConnection $connection, array $alerts, array $rules): void
     {
         $assets = $connection->assets()->pluck('id', 'librenms_device_id');
@@ -66,6 +128,8 @@ class AlertTicketService
                 'device_id' => (int) $alert['device_id'],
                 'rule_id' => (int) $alert['rule_id'],
                 'rule_name' => mb_substr((string) ($rule['name'] ?? $alert['name'] ?? $alert['rule'] ?? "Rule {$alert['rule_id']}"), 0, 255),
+                'fault' => Fault::describe($alert),
+                'is_acknowledged' => (int) ($alert['state'] ?? 1) === self::ACKNOWLEDGED,
                 'severity' => $alert['severity'] ?? $rule['severity'] ?? $row->severity ?? 'warning',
                 'last_seen_at' => now(),
             ])->save();
@@ -91,7 +155,7 @@ class AlertTicketService
     private function openTickets(LibrenmsConnection $connection): void
     {
         $waiting = $connection->alerts()
-            ->whereNotNull('open_key')->whereNull('ticket_id')->where('severity', 'critical')
+            ->unhandled()->whereNull('ticket_id')->where('severity', 'critical')
             ->with('asset')->orderBy('raised_at')->orderBy('id')->get()
             ->filter(fn (MonitorAlert $a) => $a->asset?->isInScope());
 
@@ -174,8 +238,11 @@ class AlertTicketService
         }
     }
 
-    /** @param  Collection<int, MonitorAlert>  $alerts */
-    private function createTicket(Collection $alerts, ?User $actor = null): Ticket
+    /**
+     * @param  Collection<int, MonitorAlert>  $alerts
+     * @param  array<string, mixed>  $with  used instead of what we'd have written
+     */
+    private function createTicket(Collection $alerts, ?User $actor = null, array $with = []): Ticket
     {
         $first = $alerts->first();
         $devices = $alerts->unique('device_id')->count();
@@ -195,6 +262,7 @@ class AlertTicketService
             'subject' => mb_substr($mass ? "Possible outage: {$devices} devices down" : "{$device}: {$first->rule_name}", 0, 255),
             'description' => "LibreNMS raised:\n".$this->describe($alerts),
             'answers' => $mass ? ['mass_outage' => true] : null,
+            ...$with,
         ], TicketSource::LibreNms, $actor);
 
         $alerts->each->update(['ticket_id' => $ticket->id]);
@@ -226,10 +294,12 @@ class AlertTicketService
     /** @param  Collection<int, MonitorAlert>  $alerts */
     private function describe(Collection $alerts): string
     {
-        return $alerts->map(fn (MonitorAlert $a) => '• '.collect([
+        $more = $alerts->count() - self::MOST_LISTED;
+
+        return $alerts->take(self::MOST_LISTED)->map(fn (MonitorAlert $a) => '• '.collect([
             $a->asset?->name ?? "Device {$a->device_id}",
             $a->asset?->ip ? "({$a->asset->ip})" : null,
-        ])->filter()->implode(' ').": {$a->rule_name}")->implode("\n");
+        ])->filter()->implode(' ').": {$a->rule_name}".($a->fault ? " ({$a->fault})" : ''))->implode("\n").($more > 0 ? "\n…and {$more} more" : '');
     }
 
     private function issueTypeFor(?Asset $asset, bool $mass): ?IssueType

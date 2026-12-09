@@ -28,7 +28,7 @@ class CreatePerson extends CreateRecord
 
     protected function afterCreate(): void
     {
-        TemporaryPasswordNotice::send($this->getRecord(), $this->temporaryPassword);
+        TemporaryPasswordNotice::send($this->getRecord(), $this->temporaryPassword, isNew: true);
     }
 
     protected function getCreatedNotification(): ?Notification

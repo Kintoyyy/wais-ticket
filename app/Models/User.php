@@ -7,6 +7,7 @@ use Database\Factories\UserFactory;
 use Filament\Auth\MultiFactor\App\Contracts\HasAppAuthentication;
 use Filament\Auth\MultiFactor\App\Contracts\HasAppAuthenticationRecovery;
 use Filament\Models\Contracts\FilamentUser;
+use Filament\Models\Contracts\HasAvatar;
 use Filament\Panel;
 use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
@@ -18,11 +19,12 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
+use Illuminate\Support\Facades\Storage;
 
 // role, telco_id and is_active decide what a person can reach, so they are never mass assignable.
-#[Fillable(['name', 'email', 'password', 'phone', 'telegram_chat_id', 'is_available'])]
+#[Fillable(['name', 'email', 'password', 'phone', 'telegram_chat_id', 'is_available', 'avatar_path'])]
 #[Hidden(['password', 'remember_token', 'ntfy_topic', 'app_authentication_secret', 'app_authentication_recovery_codes'])]
-class User extends Authenticatable implements FilamentUser, HasAppAuthentication, HasAppAuthenticationRecovery, MustVerifyEmail
+class User extends Authenticatable implements FilamentUser, HasAppAuthentication, HasAppAuthenticationRecovery, HasAvatar, MustVerifyEmail
 {
     /** @use HasFactory<UserFactory> */
     use HasFactory, Notifiable, SoftDeletes;
@@ -52,6 +54,15 @@ class User extends Authenticatable implements FilamentUser, HasAppAuthentication
 
     protected static function booted(): void
     {
+        // The old picture isn't needed once it is replaced or removed.
+        static::updated(function (User $user): void {
+            if ($user->wasChanged('avatar_path') && filled($old = $user->getOriginal('avatar_path'))) {
+                Storage::disk('public')->delete($old);
+            }
+        });
+
+        static::forceDeleted(fn (User $user) => $user->avatar_path && Storage::disk('public')->delete($user->avatar_path));
+
         static::updating(function (User $user): void {
             // A new address has to be verified again.
             if ($user->isDirty('email') && ! $user->isDirty('email_verified_at')) {
@@ -63,6 +74,16 @@ class User extends Authenticatable implements FilamentUser, HasAppAuthentication
                 $user->temporary_password_until = null;
             }
         });
+    }
+
+    public function avatarUrl(): ?string
+    {
+        return $this->avatar_path ? Storage::disk('public')->url($this->avatar_path) : null;
+    }
+
+    public function getFilamentAvatarUrl(): ?string
+    {
+        return $this->avatarUrl();
     }
 
     public function telco(): BelongsTo
@@ -138,6 +159,19 @@ class User extends Authenticatable implements FilamentUser, HasAppAuthentication
     public function isWaitingForVerification(): bool
     {
         return $this->needsVerifiedEmail() && $this->email_verified_at === null;
+    }
+
+    /** Was given a temporary password and hasn't replaced it yet. */
+    public function canBeInvited(): bool
+    {
+        return $this->is_active && $this->temporary_password_until?->isFuture() === true && ! $this->app_authentication_secret
+            && ($this->isStaff() || ($this->isTelcoUser() && $this->telco?->is_active === true));
+    }
+
+    /** Stops working as soon as their password or address changes. */
+    public function inviteCode(): string
+    {
+        return hash_hmac('sha256', "{$this->id}|{$this->email}|{$this->password}", config('app.key'));
     }
 
     /** What Filament asks before letting someone past sign-in. */

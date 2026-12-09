@@ -9,6 +9,7 @@ use App\Models\OnCallShift;
 use App\Models\Telco;
 use App\Models\Ticket;
 use App\Models\User;
+use App\Notifications\Invite;
 use App\Services\Tickets\TicketService;
 use Filament\Auth\Notifications\VerifyEmail;
 use Filament\Facades\Filament;
@@ -37,9 +38,7 @@ class UserAccounts
             $user = new User;
             $password = $this->setTemporaryPassword($user);
             $this->fillAndSave($user, $data, $actor);
-            if ($user->isWaitingForVerification()) {
-                $this->sendVerification($user);
-            }
+            $this->sendVerification($user, $actor);
 
             return [$user, $password];
         });
@@ -56,7 +55,7 @@ class UserAccounts
 
             // A new address, or a promotion to a role that needs a verified one.
             if ($user->wasChanged(['email', 'role']) && $user->isWaitingForVerification()) {
-                $this->sendVerification($user);
+                $this->sendVerification($user, $actor);
             }
         });
 
@@ -107,10 +106,16 @@ class UserAccounts
         });
     }
 
-    /** Required for admins and managers. For others it is optional, and lets ticket emails include the reply itself. */
-    public function sendVerification(User $user): void
+    /** New people get an invite instead, which verifies their address too. Required for admins and managers. For others it is optional, and lets ticket emails include the reply itself. */
+    public function sendVerification(User $user, ?User $actor = null): void
     {
         if ($user->email_verified_at) {
+            return;
+        }
+
+        if ($user->canBeInvited()) {
+            $user->notify(new Invite($actor?->name));
+
             return;
         }
 

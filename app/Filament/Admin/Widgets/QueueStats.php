@@ -29,7 +29,7 @@ class QueueStats extends StatsOverviewWidget
             Stat::make('Assigned to me', Ticket::active()->where('assignee_id', auth()->id())->count())->url($tab('mine')),
             Stat::make('Unassigned', $unassigned)->color($unassigned ? 'warning' : 'success')->url($tab('unassigned')),
             Stat::make('All open', Ticket::active()->count())->url($tab('active')),
-            Stat::make('Open LibreNMS alerts', MonitorAlert::whereNotNull('open_key')->whereHas('telco', fn ($q) => $q->where('is_active', true))->count())->url(MonitorAlertResource::getUrl()),
+            Stat::make('Open LibreNMS alerts', MonitorAlert::unhandled()->whereHas('telco', fn ($q) => $q->where('is_active', true))->count())->url(MonitorAlertResource::getUrl()),
         ];
     }
 }

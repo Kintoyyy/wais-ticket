@@ -240,7 +240,7 @@ class TicketConversation extends Component implements HasActions, HasSchemas
     /**
      * Everyone else in the conversation, and whether they are here now.
      *
-     * @return list<array{name: string, isOnline: bool, note: ?string}>
+     * @return list<array{name: string, avatar: ?string, isOnline: bool, note: ?string}>
      */
     private function people(Ticket $ticket): array
     {
@@ -248,6 +248,7 @@ class TicketConversation extends Component implements HasActions, HasSchemas
             ->unique('id')->reject(fn (User $user) => $user->id === auth()->id() || $user->trashed() || ! $user->is_active)->take(6)
             ->map(fn (User $user) => [
                 'name' => $user->name,
+                'avatar' => $user->avatarUrl(),
                 'isOnline' => $isOnline = $user->isOnline(),
                 'note' => match (true) {
                     $isOnline => 'Online',
@@ -293,6 +294,7 @@ class TicketConversation extends Component implements HasActions, HasSchemas
         return [
             'id' => $message->id, 'key' => "m{$message->id}", 'at' => $message->created_at,
             'ours' => $this->isOurs($author),
+            'avatar' => $author?->avatarUrl(),
             'name' => $author?->name ?? TicketSource::tryFrom($message->channel)?->getLabel() ?? 'System',
             'body' => $message->body, 'internal' => $message->is_internal, 'files' => $message->attachments,
         ];

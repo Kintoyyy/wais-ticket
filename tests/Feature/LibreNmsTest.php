@@ -6,6 +6,7 @@ use App\Enums\Severity;
 use App\Enums\TicketSource;
 use App\Enums\TicketStatus;
 use App\Filament\Admin\Resources\AssetResource\Pages\ListAssets;
+use App\Filament\Admin\Resources\MonitorAlertResource\Pages\ListMonitorAlerts;
 use App\Filament\Admin\Resources\TelcoResource\Pages\ViewTelco;
 use App\Filament\Admin\Resources\TelcoResource\RelationManagers\AlertsRelationManager;
 use App\Jobs\PollLibreNmsAlerts;
@@ -19,6 +20,7 @@ use App\Models\Ticket;
 use App\Models\User;
 use App\Notifications\MonitoringDown;
 use App\Services\LibreNms\AlertTicketService;
+use App\Services\LibreNms\Fault;
 use App\Services\LibreNms\LibreNmsClient;
 use App\Services\LibreNms\LibreNmsException;
 use App\Services\Tickets\TicketService;
@@ -389,4 +391,108 @@ it('lists a company\'s own alerts on its page', function () {
     livewire(AlertsRelationManager::class, ['ownerRecord' => $this->conn->telco, 'pageClass' => ViewTelco::class])
         ->assertCanSeeTableRecords($this->conn->alerts)->assertCanNotSeeTableRecords($other->alerts)->assertSee('https://nms-a.test/device/1')->assertSee('Last checked');
     expect(AlertsRelationManager::getBadge($this->conn->telco, ViewTelco::class))->toBe('1');
+});
+
+// Faults
+
+it('says what exactly failed, and keeps no device passwords', function () {
+    $this->nms->device(1)->raise(1);
+    $port = fn (int $n) => ['ifName' => "ether{$n}", 'ifAlias' => 'Uplink', 'ifOperStatus' => 'down', 'community' => 'SNMP-SECRET', 'authpass' => 'SNMP-SECRET'];
+    $this->nms->alerts[11] += ['details' => ['rule' => array_map($port, range(1, 7)), 'contacts' => ['a@b.test' => 'x']]];
+    ($this->sync)();
+    ($this->run)(10);
+
+    $alert = MonitorAlert::sole();
+    expect($alert->fault)->toStartWith('Port ether1 (Uplink): down; ')->toEndWith('and 2 more')
+        ->and(json_encode($alert->getAttributes()))->not->toContain('SECRET')
+        ->and(Ticket::sole()->description)->toContain('ether1')->not->toContain('SECRET');
+});
+
+it('reads every kind of fault', function (mixed $details, ?string $says) {
+    expect(Fault::describe(['details' => $details]))->toBe($says);
+})->with([
+    'sensor' => [['rule' => [['sensor_descr' => 'CPU temperature', 'sensor_class' => 'temperature', 'sensor_current' => 81.5]]], 'CPU temperature (temperature): 81.5'],
+    'disk' => [['rule' => [['storage_descr' => '/', 'storage_perc' => '96.4']]], 'Disk /: 96%'],
+    'service' => [['rule' => [['service_type' => 'http', 'service_message' => 'Timed out']]], 'Service http: Timed out'],
+    'device' => [['rule' => [['status' => 0, 'status_reason' => 'icmp']]], 'No answer to ICMP'],
+    'sent as text' => [json_encode(['rule' => [['bgpPeerIdentifier' => '10.0.0.9', 'bgpPeerState' => 'idle']]]), 'BGP peer 10.0.0.9: idle'],
+    'nothing useful' => [['rule' => [['hostname' => 'x', 'ifName' => ['odd']]]], null],
+    'older LibreNMS' => [null, null],
+    'nonsense' => ['not json', null],
+]);
+
+describe('several at once', function () {
+    beforeEach(function () {
+        Filament::setCurrentPanel('admin');
+        $this->actingAs($this->agent = User::factory()->create());
+        $this->other = ($this->make)('nms-b.test');
+        $this->nms->device(1)->device(2)->raise(1, 2)->raise(2, 2);
+        $this->nmsB->device(3)->raise(3, 2);
+        ($this->sync)();
+        ($this->sync)($this->other);
+        ($this->run)(1);
+        ($this->run)(1, $this->other);
+    });
+
+    it('creates one ticket for each company', function () {
+        livewire(ListMonitorAlerts::class)->selectTableRecords(MonitorAlert::all())
+            ->callAction(TestAction::make('ticket')->table()->bulk(), ['subject' => null, 'severity' => 's3'])->assertHasNoFormErrors()->assertNotified('Created 2 tickets');
+
+        $ticket = Ticket::firstWhere('telco_id', $this->conn->telco_id);
+        expect(Ticket::count())->toBe(2)->and($ticket)->subject->toBe('2 LibreNMS alerts on 2 devices')->severity->toBe(Severity::S3)->answers->toBeNull()
+            ->and($ticket->alerts()->count())->toBe(2)
+            ->and(Ticket::firstWhere('telco_id', $this->other->telco_id)->alerts()->sole()->telco_id)->toBe($this->other->telco_id);
+
+        livewire(ListMonitorAlerts::class)->selectTableRecords(MonitorAlert::all())->callAction(TestAction::make('ticket')->table()->bulk(), ['severity' => 's3'])->assertNotified('They are all on tickets already');
+        expect(Ticket::count())->toBe(2);
+    });
+
+    it('suggests how serious the ticket is', function () {
+        $this->nms->raise(1);
+        ($this->run)(1);
+
+        livewire(ListMonitorAlerts::class)->selectTableRecords(MonitorAlert::all())->mountAction(TestAction::make('ticket')->table()->bulk())->assertSchemaStateSet(['severity' => Severity::S2]);
+    });
+
+    it('adds only that company\'s alerts to a ticket', function () {
+        $ticket = app(TicketService::class)->create(['telco_id' => $this->conn->telco_id, 'subject' => 'x', 'description' => 'x'], TicketSource::Staff, $this->agent);
+
+        livewire(ListMonitorAlerts::class)->selectTableRecords(MonitorAlert::all())->callAction(TestAction::make('existing')->table()->bulk(), ['ticket_id' => $ticket->id])->assertNotified();
+
+        expect($ticket->alerts()->pluck('telco_id')->all())->toBe([$this->conn->telco_id, $this->conn->telco_id])->and($ticket->messages()->count())->toBe(1);
+    });
+
+    it('dismisses alerts until they happen again', function () {
+        $this->nms->raise(1);
+        ($this->run)(1);
+        $alerts = $this->conn->alerts()->get();
+
+        livewire(ListMonitorAlerts::class)->selectTableRecords($alerts)->callAction(TestAction::make('dismiss')->table()->bulk())->assertCanNotSeeTableRecords($alerts);
+        livewire(ListMonitorAlerts::class)->filterTable('status', 'dismissed')->assertCanSeeTableRecords($alerts);
+        ($this->run)(20);
+        expect(Ticket::count())->toBe(0);
+
+        $this->nms->clear(1);
+        ($this->run)(5);
+        $this->nms->raise(1);
+        ($this->run)(10);
+        expect(Ticket::count())->toBe(1);
+    });
+
+    it('brings dismissed alerts back', function () {
+        $alerts = $this->conn->alerts()->get();
+        app(AlertTicketService::class)->dismiss($alerts, $this->agent);
+
+        livewire(ListMonitorAlerts::class)->filterTable('status', 'dismissed')->selectTableRecords($alerts)->callAction(TestAction::make('bringBack')->table()->bulk());
+
+        livewire(ListMonitorAlerts::class)->assertCanSeeTableRecords($alerts);
+    });
+});
+
+it('shows 100 rows at first, and up to 500', function () {
+    Filament::setCurrentPanel('admin');
+    $this->actingAs(User::factory()->create());
+    $table = livewire(ListMonitorAlerts::class)->instance();
+
+    expect($table->getTableRecordsPerPage())->toBe(100)->and($table->getTable()->getPaginationPageOptions())->toContain(250, 500);
 });

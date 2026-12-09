@@ -1,5 +1,6 @@
 <?php
 
+use App\Enums\CloseReason;
 use App\Enums\EmailStatus;
 use App\Enums\Role;
 use App\Enums\TicketSource;
@@ -29,6 +30,7 @@ beforeEach(function () {
     $this->agent = User::factory()->role(Role::Supervisor)->create();
     $this->tickets = app(TicketService::class);
     $this->ticket = $this->tickets->create(['subject' => 'PPPoE down', 'description' => 'x'], TicketSource::Portal, $this->sender);
+    Notification::fake();
     $this->receive = function (array $with = []): ?InboundEmail {
         return app(InboundMail::class)->receive(new IncomingEmail(...['messageId' => fake()->uuid(), 'fromEmail' => 'ana@islanet.test', 'fromName' => 'Ana', 'subject' => 'Help', 'body' => 'It broke', ...$with]));
     };
@@ -145,6 +147,36 @@ it('turns a held email into a ticket or a private note', function () {
 
 // Going out
 
+it('emails the company when a ticket is opened or closed', function () {
+    $manager = User::factory()->forTelco($this->telco, Role::TelcoManager)->create();
+    $sent = fn (User $to, string $what) => Notification::sent($to, CompanyTicketUpdate::class, fn ($mail) => $mail->what === $what)->count();
+
+    $theirs = $this->tickets->create(['subject' => 'Slow', 'description' => 'x'], TicketSource::Portal, $this->sender);
+    $ours = $this->tickets->create(['telco_id' => $this->telco->id, 'subject' => 'Called us', 'description' => 'x'], TicketSource::Phone, $this->agent);
+    expect($sent($this->sender, 'received'))->toBe(1)->and($sent($manager, 'opened'))->toBe(1);
+
+    $this->tickets->changeStatus($theirs, TicketStatus::Resolved, $this->agent);
+    $this->tickets->changeStatus($theirs, TicketStatus::Closed, $this->agent);
+    $this->tickets->changeStatus($ours, TicketStatus::Closed, $this->agent, CloseReason::OutOfScope);
+    expect($sent($this->sender, 'resolved'))->toBe(1)->and($sent($this->sender, 'closed'))->toBe(0)->and($sent($manager, 'closed'))->toBe(1)
+        ->and((string) (new CompanyTicketUpdate($ours, 'closed'))->toMail($manager)->render())->toContain('Out of scope');
+});
+
+it('says nothing about a merged ticket', function () {
+    $copy = $this->tickets->create(['subject' => 'Same', 'description' => 'x'], TicketSource::Portal, $this->sender);
+    $this->tickets->merge($copy, $this->ticket, $this->agent);
+
+    Notification::assertNotSentTo($this->sender, CompanyTicketUpdate::class, fn ($mail) => $mail->what === 'closed');
+});
+
+it('asks for replies by email only when we would get them', function () {
+    $html = fn () => (string) (new CompanyTicketUpdate($this->ticket, 'resolved'))->toMail($this->sender)->render();
+
+    expect($html())->not->toContain('reply to this email');
+    config(['mail.mailers.resend.password' => 're_key']);
+    expect($html())->toContain('reply to this email');
+});
+
 it('emails the company a reply, but never an internal note', function () {
     $this->tickets->reply($this->ticket, $this->agent, 'secret thoughts', true, TicketSource::Staff);
     Notification::assertNotSentTo($this->sender, CompanyTicketUpdate::class);
@@ -168,6 +200,17 @@ it('tells an unverified address only that something happened', function () {
         $message = $mail->toMail($this->sender);
 
         return ! str_contains($message->subject.$message->render(), 'private details') && ! str_contains($message->subject, 'PPPoE');
+    });
+});
+
+it('sends our replies from the support address, signed by whoever wrote them', function () {
+    $this->agent->update(['name' => 'Kent Oy']);
+    $this->tickets->reply($this->ticket, $this->agent, 'Restarted the router', false, TicketSource::Staff);
+
+    Notification::assertSentTo($this->sender, function (CompanyTicketUpdate $mail) {
+        $message = $mail->toMail($this->sender);
+
+        return $message->from === ['support@wais.test', 'Kent Oy from '.config('mail.from.name')] && str_contains(strip_tags($message->render()), "Restarted the router\n\n— Kent Oy");
     });
 });
 

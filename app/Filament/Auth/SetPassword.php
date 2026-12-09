@@ -35,7 +35,7 @@ class SetPassword extends SimplePage
 
     public function getSubheading(): string
     {
-        return 'You signed in with a temporary password. Choose a new one to continue.';
+        return 'You\'ll use it the next time you sign in.';
     }
 
     // Nothing but this page until it is done.

@@ -18,9 +18,11 @@ readonly class IncomingEmail
         public bool $automatic = false,
         public bool $failedChecks = false,
         public array $files = [],
+        public ?string $resendId = null,
+        public ?string $threadId = null,
     ) {}
 
-    public static function fromImap(MessageInterface $message): self
+    public static function fromImap(MessageInterface $message, bool $isForged = false, ?string $resendId = null, ?string $threadId = null): self
     {
         $header = fn (string $name): string => (string) $message->header($name)?->getRawValue();
         $auto = strtolower(trim($header('Auto-Submitted')));
@@ -30,24 +32,31 @@ readonly class IncomingEmail
             fromEmail: strtolower(trim((string) $message->from()?->email())),
             fromName: $message->from()?->name() ?: null,
             subject: trim((string) $message->subject()) ?: '(no subject)',
-            body: self::plainText($message),
+            body: self::plainText($message->text(), $message->html()),
             references: $header('In-Reply-To').' '.$header('References'),
             automatic: ($auto !== '' && $auto !== 'no')
                 || in_array(strtolower(trim($header('Precedence'))), ['bulk', 'junk', 'list', 'auto_reply'], true)
                 || $header('X-Autoreply') !== '' || $header('List-Id') !== ''
                 || trim($header('Return-Path')) === '<>',
             // Our own mail server's verdict that the sender's address is forged; it is always the topmost.
-            failedChecks: preg_match('/\bdmarc=fail\b/i', $header('Authentication-Results')) === 1,
+            failedChecks: $isForged || preg_match('/\bdmarc=fail\b/i', $header('Authentication-Results')) === 1,
             files: array_map(fn ($file) => ['name' => (string) ($file->filename() ?: 'attachment'), 'contents' => $file->contents()], $message->attachments()),
+            resendId: $resendId,
+            threadId: $threadId,
         );
     }
 
     public static function idOf(MessageInterface $message): string
     {
-        $id = trim((string) $message->messageId(), " <>\t\r\n");
+        return self::shortId((string) $message->messageId(), $message->header('From')?->getRawValue().$message->header('Date')?->getRawValue().$message->subject());
+    }
 
-        // Too long for the column, or missing: any stable stand-in will do.
-        return $id !== '' && strlen($id) <= 200 ? $id : 'sha-'.sha1($id !== '' ? $id : $message->header('From')?->getRawValue().$message->header('Date')?->getRawValue().$message->subject());
+    /** Too long for the column, or missing: any stable stand-in will do. */
+    public static function shortId(string $id, string $otherwise): string
+    {
+        $id = trim($id, " <>\t\r\n");
+
+        return $id !== '' && strlen($id) <= 200 ? $id : 'sha-'.sha1($id !== '' ? $id : $otherwise);
     }
 
     /** What the sender typed, without the conversation quoted below it. */
@@ -60,12 +69,12 @@ readonly class IncomingEmail
         return $typed !== '' ? $typed : trim($text);
     }
 
-    private static function plainText(MessageInterface $message): string
+    public static function plainText(?string $text, ?string $html): string
     {
-        $text = trim((string) $message->text());
+        $text = trim((string) $text);
 
         if ($text === '') {
-            $html = preg_replace('#<(style|script|head)\b.*?</\1>#si', '', (string) $message->html());
+            $html = preg_replace('#<(style|script|head)\b.*?</\1>#si', '', (string) $html);
             $html = preg_replace('#<br\s*/?>|</(p|div|tr|li|h\d)>#i', "\n", (string) $html);
             $text = trim(preg_replace("/\n{3,}/", "\n\n", html_entity_decode(strip_tags($html), ENT_QUOTES | ENT_HTML5, 'UTF-8')));
         }

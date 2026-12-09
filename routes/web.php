@@ -3,6 +3,8 @@
 use App\Http\Controllers\AttachmentController;
 use App\Http\Controllers\DeviceGraphController;
 use App\Http\Controllers\GithubWebhookController;
+use App\Http\Controllers\InboxFileController;
+use App\Http\Controllers\InviteController;
 use App\Http\Controllers\LatestAlertController;
 use App\Http\Controllers\PagerAnswerController;
 use App\Http\Controllers\PaymentProofController;
@@ -46,3 +48,12 @@ Route::post('/github/webhook', GithubWebhookController::class)
     ->withoutMiddleware('web')
     ->middleware('throttle:60,1')
     ->name('github.webhook');
+
+Route::get('/inbox/{email}/files/{file}', InboxFileController::class)
+    ->middleware('auth')
+    ->whereUuid(['email', 'file'])
+    ->name('inbox.file');
+
+Route::get('/invite/{user}/{code}', InviteController::class)
+    ->middleware('throttle:30,1')
+    ->name('invite');

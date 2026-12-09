@@ -34,6 +34,8 @@ class CompanyTicketUpdate extends Notification implements ShouldQueue
 
         return match (true) {
             ! $allowed => [],
+            // They just sent it, so there is nothing new for them in the portal.
+            $this->what === 'received' => config('support.email_companies') ? ['mail'] : [],
             config('support.email_companies') => ['mail', 'database'],
             default => ['database'],
         };
@@ -48,8 +50,9 @@ class CompanyTicketUpdate extends Notification implements ShouldQueue
     public function toDatabase(object $notifiable): array
     {
         $title = match ($this->what) {
-            'received' => "We got your message: {$this->ticket->number}",
+            'opened' => "We opened a ticket for you: {$this->ticket->number}",
             'resolved' => "Marked as fixed: {$this->ticket->number}",
+            'closed' => "Closed: {$this->ticket->number}",
             default => 'New reply from '.($this->message?->user?->name ?? config('app.name')),
         };
 
@@ -67,17 +70,30 @@ class CompanyTicketUpdate extends Notification implements ShouldQueue
         $private = $notifiable->email_verified_at === null;
         $heading = match ($this->what) {
             'received' => "We got your message. Your ticket number is {$this->ticket->number}.",
+            'opened' => "We opened ticket {$this->ticket->number} for you",
             'resolved' => "{$this->ticket->number} is marked as fixed",
+            'closed' => "{$this->ticket->number} is closed",
             default => "New reply on {$this->ticket->number}",
         };
+        $again = InboundMail::isOn() ? 'reply to this email' : 'open the ticket and reply there';
         $body = match ($this->what) {
             'received' => "We'll reply here as soon as we can.",
-            'resolved' => "If it still isn't working, reply to this email and the ticket opens again.",
-            default => ($this->message?->user?->name ?? config('app.name')).":\n\n{$this->message?->body}",
+            'opened' => "{$this->ticket->subject}\n\nWe'll let you know how it goes.",
+            'resolved' => "If it still isn't working, {$again}. That opens it again.",
+            'closed' => "{$this->ticket->subject}\nReason: {$this->ticket->close_reason?->getLabel()}\n\nIf you still need help, {$again}. That opens it again.",
+            default => "{$this->message?->body}\n\n— ".($this->message?->user?->name ?? config('app.name')),
         };
         $host = str(config('support.email'))->after('@')->value() ?: 'localhost';
 
-        return (new MailMessage)
+        $mail = new MailMessage;
+        $author = $this->message?->user;
+
+        // Sent from the support address, under the name of whoever wrote it.
+        if ($this->what === 'replied' && $author?->isStaff() && filled($support = config('support.email'))) {
+            $mail->from($support, mb_substr(str_replace(['"', '<', '>'], '', "{$author->name} from ".(config('mail.from.name') ?: config('app.name'))), 0, 78));
+        }
+
+        return $mail
             ->subject("[{$this->ticket->number}] ".($private ? 'Ticket update' : $this->ticket->subject))
             ->replyTo(config('support.email'), config('app.name'))
             ->view(['mail.notice', 'mail.notice-text'], [
@@ -85,7 +101,7 @@ class CompanyTicketUpdate extends Notification implements ShouldQueue
                 'body' => $private ? 'Sign in to read it.' : $body,
                 'url' => url("/portal/tickets/{$this->ticket->id}"),
                 'button' => $this->what === 'resolved' ? 'Rate our help' : 'Open ticket',
-                'footer' => $private ? null : InboundMail::MARKER,
+                'footer' => $private || ! InboundMail::isOn() ? null : InboundMail::MARKER,
             ])
             ->withSymfonyMessage(function (Email $email) use ($host): void {
                 $email->getHeaders()->addIdHeader('References', "wt-{$this->ticket->id}.ticket@{$host}");

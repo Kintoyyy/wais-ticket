@@ -34,6 +34,7 @@ return [
 
     'email_companies' => true,
     'urgent_emails' => true,
+    'ticket_emails' => true,
     'monthly_reports' => true,
     'payment_reminders' => true,
 

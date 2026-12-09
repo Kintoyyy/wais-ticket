@@ -94,6 +94,8 @@
         .wt-msg.wt-starts { margin-top: .75rem; }
         .wt-msg.wt-ours { align-self: flex-end; padding-left: 0; display: flex; flex-direction: column; align-items: flex-end; }
         .wt-face { position: absolute; left: 0; top: 0; width: 2.125rem; height: 2.125rem; border-radius: 999px; display: grid; place-items: center; background: #cbd5e1; color: #1e293b; font-size: .75rem; font-weight: 700; }
+        .wt-face img, .wt-mini { width: 100%; height: 100%; border-radius: 999px; object-fit: cover; }
+        .wt-mini { width: 1.375rem; height: 1.375rem; }
         .wt-meta { display: flex; flex-wrap: wrap; gap: 0 .5rem; font-size: .75rem; margin: 0 .25rem .25rem; opacity: .75; }
         .wt-meta strong { font-weight: 600; }
         .wt-bubble { width: fit-content; max-width: 100%; padding: .5rem .875rem; border-radius: 1rem; background: #f1f5f9; border: 1px solid transparent; overflow-wrap: anywhere; font-size: .9375rem; }
@@ -129,7 +131,7 @@
     @if ($people)
         <div class="wt-people" aria-label="People in this conversation">
             @foreach ($people as $person)
-                <span><i @class(['wt-dot', 'wt-on' => $person['isOnline']])></i> {{ $person['name'] }} <small>{{ $person['note'] }}</small></span>
+                <span>@if ($person['avatar'])<img class="wt-mini" src="{{ $person['avatar'] }}" alt="">@endif<i @class(['wt-dot', 'wt-on' => $person['isOnline']])></i> {{ $person['name'] }} <small>{{ $person['note'] }}</small></span>
             @endforeach
         </div>
     @endif
@@ -158,7 +160,7 @@
                 <div wire:key="{{ $row['key'] }}" @class(['wt-msg', 'wt-ours' => $row['ours'], 'wt-starts' => $row['starts'], 'wt-internal' => $row['internal']])>
                     @if ($row['starts'])
                         @unless ($row['ours'])
-                            <div class="wt-face" aria-hidden="true">{{ str($row['name'])->explode(' ')->map(fn ($word) => mb_substr($word, 0, 1))->take(2)->implode('') }}</div>
+                            <div class="wt-face" aria-hidden="true">@if ($row['avatar'])<img src="{{ $row['avatar'] }}" alt="">@else{{ str($row['name'])->explode(' ')->map(fn ($word) => mb_substr($word, 0, 1))->take(2)->implode('') }}@endif</div>
                         @endunless
                         <div class="wt-meta">
                             <strong>{{ $row['name'] }}</strong>

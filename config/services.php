@@ -47,6 +47,11 @@ return [
         'bot_token' => env('TELEGRAM_BOT_TOKEN'),
     ],
 
+    /** The inbox our staff read and answer. */
+    'resend' => [
+        'inbox' => env('RESEND_INBOX', '410d3aee-3973-41f3-8fd2-97fde694f9a6'),
+    ],
+
     /** Lets a push to GitHub update the server. Set up with: sudo ./deploy.sh auto-update */
     'github' => [
         'webhook_secret' => env('GITHUB_WEBHOOK_SECRET'),

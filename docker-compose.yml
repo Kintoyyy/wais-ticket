@@ -27,6 +27,8 @@ services:
     build: { context: ., target: web, labels: { wais-ticket: "yes" } }
     restart: unless-stopped
     ports: ["${HTTP_LISTEN:-127.0.0.1:8000}:8000"]
+    volumes:
+      - uploads:/uploads:ro
     depends_on: [app, live]
     logging: *logging
 

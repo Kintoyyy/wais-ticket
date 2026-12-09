@@ -12,6 +12,7 @@ use Filament\Forms\Components\Toggle;
 use Filament\Resources\Resource;
 use Filament\Schemas\Schema;
 use Filament\Tables\Columns\IconColumn;
+use Filament\Tables\Columns\ImageColumn;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
@@ -43,7 +44,7 @@ class PersonResource extends Resource
         return $schema->components([
             TextInput::make('name')->required()->maxLength(255),
             TextInput::make('email')->email()->required()->maxLength(255)->unique(ignoreRecord: true)
-                ->helperText('They sign in with this. Managers must verify it.'),
+                ->helperText('We email their invite here, so check that it is right.'),
             TextInput::make('phone')->tel()->maxLength(40),
             Select::make('role')->label('What can they do?')->required()->default(Role::TelcoUser->value)->disabled($self)->dehydrated()
                 ->options([Role::TelcoUser->value => 'Report and follow tickets', Role::TelcoManager->value => 'Also add and remove staff']),
@@ -54,6 +55,8 @@ class PersonResource extends Resource
     public static function table(Table $table): Table
     {
         return $table->defaultSort('name')->columns([
+            ImageColumn::make('avatar_path')->label('')->disk('public')->visibility('public')->circular()->imageSize(32)
+                ->defaultImageUrl(fn (User $record) => filament()->getUserAvatarUrl($record)),
             TextColumn::make('name')->searchable()->description(fn (User $record) => $record->email),
             TextColumn::make('role')->badge(),
             TextColumn::make('email_status')->label('Email')->badge()

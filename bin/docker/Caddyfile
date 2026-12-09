@@ -30,6 +30,12 @@
 	}
 	respond @hidden 404
 
+	# Company logos.
+	handle_path /storage/* {
+		root * /uploads/public
+		file_server
+	}
+
 	# Live messages.
 	reverse_proxy /app/* live:8080
 

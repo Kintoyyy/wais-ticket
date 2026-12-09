@@ -2,6 +2,7 @@
 
 namespace App\Providers\Filament;
 
+use App\Filament\Auth\Profile;
 use App\Filament\Auth\RequestPasswordReset;
 use App\Filament\Auth\SetPassword;
 use App\Http\Middleware\RequireNewPassword;
@@ -42,7 +43,7 @@ class PortalPanelProvider extends PanelProvider
             ->emailVerification()
             ->livewireComponents([SetPassword::class])
             ->authenticatedRoutes(fn () => Route::get('/set-password', SetPassword::class)->name('auth.set-password'))
-            ->profile()
+            ->profile(Profile::class)
             ->multiFactorAuthentication([AppAuthentication::make()->recoverable()])
             ->maxContentWidth(Width::Full)
             ->databaseNotifications()

@@ -12,6 +12,24 @@
         @media (max-width: 639px) { .dm-logs > div { grid-template-columns: 1fr; } }
     </style>
 
+    @if ($faults->isNotEmpty())
+        <x-filament::section heading="What is wrong now">
+            <div class="dm-logs">
+                @foreach ($faults as $fault)
+                    <div wire:key="f{{ $fault->id }}">
+                        <time>{{ $fault->raised_at->diffForHumans() }}</time>
+                        <span>
+                            <x-filament::badge size="sm" :color="$fault->severity === 'critical' ? 'danger' : 'warning'">{{ ucfirst($fault->severity) }}</x-filament::badge>
+                            {{ $fault->rule_name }}@if ($fault->fault): {{ $fault->fault }}@endif
+                            @if ($fault->ticket) · <x-filament::link :href="\App\Filament\Admin\Resources\TicketResource::getUrl('view', ['record' => $fault->ticket], panel: 'admin')">{{ $fault->ticket->number }}</x-filament::link>@endif
+                        </span>
+                    </div>
+                @endforeach
+            </div>
+            <x-filament::link :href="$asset->librenmsUrl('alerts')" target="_blank" rel="noopener noreferrer" size="sm">See them in LibreNMS</x-filament::link>
+        </x-filament::section>
+    @endif
+
     <x-filament::section heading="Graphs">
         @if ($graphs['error'])
             <p style="font-size:.875rem">{{ $graphs['error'] }}</p>

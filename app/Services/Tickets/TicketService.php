@@ -105,6 +105,12 @@ class TicketService
 
             $this->notify($this->newTicketRecipients($ticket, $assignee), $ticket, 'new', $actor);
 
+            if ($actor?->isTelcoUser()) {
+                $actor->notify(new CompanyTicketUpdate($ticket, 'received'));
+            } elseif ($actor) {
+                $this->emailCompany($ticket, 'opened', $actor);
+            }
+
             return $ticket;
         });
     }
@@ -113,8 +119,9 @@ class TicketService
      * Returns the saved message. Replying to a long-closed ticket starts a follow-up, so check its ticket.
      *
      * @param  array<string, string>  $files  stored path => original name
+     * @param  list<string>  $alreadyEmailed  addresses that have it already
      */
-    public function reply(Ticket $ticket, ?User $actor, string $body, bool $internal, TicketSource $channel, array $files = []): TicketMessage
+    public function reply(Ticket $ticket, ?User $actor, string $body, bool $internal, TicketSource $channel, array $files = [], array $alreadyEmailed = []): TicketMessage
     {
         $this->authorizeView($ticket, $actor);
 
@@ -125,7 +132,7 @@ class TicketService
         $fromTelco = $actor?->isTelcoUser() ?? false;
         $internal = $internal && ! $fromTelco;
 
-        return DB::transaction(function () use ($ticket, $actor, $body, $internal, $channel, $files, $fromTelco): TicketMessage {
+        return DB::transaction(function () use ($ticket, $actor, $body, $internal, $channel, $files, $fromTelco, $alreadyEmailed): TicketMessage {
             if ($fromTelco && $ticket->status === TicketStatus::Closed && $ticket->closed_at?->lt(now()->subDays(config('support.tickets.reopen_days')))) {
                 return $this->followUp($ticket, $actor, $body, $channel, $files);
             }
@@ -155,7 +162,7 @@ class TicketService
                     $this->changeStatus($ticket, TicketStatus::Open, $actor);
                 }
 
-                $this->emailCompany($ticket, 'replied', $actor, $message);
+                $this->emailCompany($ticket, 'replied', $actor, $message, $alreadyEmailed);
             }
 
             return $message;
@@ -204,8 +211,9 @@ class TicketService
             $this->markSeen($ticket, $actor);
             $this->checkPager($ticket);
 
-            if ($status === TicketStatus::Resolved && $actor?->isStaff()) {
-                $this->emailCompany($ticket, 'resolved', $actor);
+            // Merged tickets carry on as another one, so nothing has ended.
+            if ($done && $from->isActive() && $actor?->isStaff() && ! $ticket->merged_into_id) {
+                $this->emailCompany($ticket, $status === TicketStatus::Resolved ? 'resolved' : 'closed', $actor);
             }
         });
     }
@@ -510,7 +518,7 @@ class TicketService
     }
 
     /** Whoever reported it and anyone from the company who joined in, or its managers when nobody did. */
-    private function emailCompany(Ticket $ticket, string $what, User $actor, ?TicketMessage $message = null): void
+    private function emailCompany(Ticket $ticket, string $what, User $actor, ?TicketMessage $message = null, array $except = []): void
     {
         $company = fn () => User::where('telco_id', $ticket->telco_id)->where('is_active', true);
         $people = $company()->where(fn (Builder $q) => $q
@@ -522,7 +530,7 @@ class TicketService
             $people = $company()->where('role', Role::TelcoManager)->get();
         }
 
-        Notification::send($people->reject(fn (User $user) => $user->is($actor)), new CompanyTicketUpdate($ticket, $what, $message));
+        Notification::send($people->reject(fn (User $user) => $user->is($actor) || in_array(strtolower($user->email), $except, true)), new CompanyTicketUpdate($ticket, $what, $message));
     }
 
     private function notify(Collection $people, Ticket $ticket, string $what, ?User $actor): void

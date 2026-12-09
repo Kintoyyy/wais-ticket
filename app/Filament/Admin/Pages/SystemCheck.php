@@ -7,6 +7,7 @@ use App\Filament\Admin\Pages\Settings\EmailSettings;
 use App\Filament\Admin\Pages\Settings\PagerSettings;
 use App\Models\User;
 use App\Services\Ai\Assistant;
+use App\Services\Mail\InboundMail;
 use App\Services\Pager\Pager;
 use App\Services\Support\Settings;
 use Filament\Actions\Action;
@@ -83,13 +84,12 @@ class SystemCheck extends Page
         $sends = EmailSettings::isReal(config('mail.default'));
         $unreadable = app(Settings::class)->unreadable();
         $noPhone = PagerSettings::people()->filter(fn (User $user) => blank($user->ntfy_topic))->pluck('name')->implode(', ');
-        $receives = filled(config('imap.mailboxes.default.host'));
         $fresh = fn (?Carbon $at, int $minutes) => $at?->gt(now()->subMinutes($minutes)) ?? false;
 
         return ['checks' => [
             ['Saved settings', ! $unreadable, $unreadable ? 'Some can\'t be read because APP_KEY changed. Put the old one back, or enter them again: '.implode(', ', $unreadable) : 'Good'],
             ['Sending email', $sends, $sends ? 'On' : 'Not set up. New managers and admins cannot verify their address, and companies are not emailed.'],
-            ['Receiving email', $receives && $fresh($mail, 10), ! $receives ? 'Not set up. Emailed problems do not become tickets.' : ($mail ? "Last read {$mail->diffForHumans()}" : 'Not read yet')],
+            ['Receiving email', InboundMail::isOn() && $fresh($mail, 10), ! InboundMail::isOn() ? 'Not set up. Emailed problems do not become tickets.' : ($mail ? "Last read {$mail->diffForHumans()}" : 'Not read yet')],
             ['Telegram alerts', filled(config('services.telegram.bot_token')), filled(config('services.telegram.bot_token')) ? 'On. Each person also needs their chat ID.' : 'Not set up. Urgent alerts show only in the panel and by email.'],
             ['Pager', Pager::enabled() && ! $noPhone, match (true) {
                 ! Pager::enabled() => 'Not set up. Nothing rings when a company is down at night.',

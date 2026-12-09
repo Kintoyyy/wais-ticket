@@ -13,11 +13,11 @@ class AlertsRelationManager extends RelationManager
 {
     protected static string $relationship = 'monitorAlerts';
 
-    protected static ?string $title = 'LibreNMS alerts';
+    protected static ?string $title = 'Alerts and faults';
 
     public static function getBadge(Model $ownerRecord, string $pageClass): ?string
     {
-        return $ownerRecord->monitorAlerts()->whereNotNull('open_key')->count() ?: null;
+        return $ownerRecord->monitorAlerts()->unhandled()->count() ?: null;
     }
 
     public static function getBadgeColor(Model $ownerRecord, string $pageClass): ?string

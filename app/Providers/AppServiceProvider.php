@@ -6,6 +6,7 @@ use App\Filament\Support\Improve;
 use App\Services\Support\Settings;
 use Filament\Forms\Components\Textarea;
 use Filament\Support\Facades\FilamentTimezone;
+use Filament\Tables\Table;
 use Illuminate\Queue\Events\JobProcessing;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\ServiceProvider;
@@ -32,6 +33,7 @@ class AppServiceProvider extends ServiceProvider
             }
         });
 
+        Table::configureUsing(fn (Table $table) => $table->paginationPageOptions([10, 25, 50, 100, 250, 500])->defaultPaginationPageOption(100));
         Textarea::configureUsing(fn (Textarea $box) => $box->hintActions(Improve::actions()));
         Password::defaults(fn () => Password::min(config('support.passwords.min')));
         FilamentTimezone::set(config('app.display_timezone'));

@@ -8,6 +8,7 @@ use Filament\Actions\Action;
 use Filament\Notifications\Notification as PanelNotification;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
 
 /** Tells our staff about a ticket. Never sent to telco users. */
@@ -29,6 +30,8 @@ class TicketAlert extends Notification implements ShouldQueue
         return array_keys(array_filter([
             'database' => true,
             TelegramChannel::class => config('services.telegram.bot_token') && $notifiable->telegram_chat_id,
+            // Replies come too often to email each one.
+            'mail' => $this->what !== 'replied' && config('support.ticket_emails') && $notifiable->email_verified_at,
         ]));
     }
 
@@ -56,6 +59,15 @@ class TicketAlert extends Notification implements ShouldQueue
             $this->ticket->subject,
             $this->ticket->severity->getLabel(),
             $this->url(),
+        ]);
+    }
+
+    public function toMail(object $notifiable): MailMessage
+    {
+        return (new MailMessage)->subject("{$this->headline()}: {$this->ticket->subject}")->view(['mail.notice', 'mail.notice-text'], [
+            'heading' => $this->headline(),
+            'body' => "{$this->ticket->telco->name}\n{$this->ticket->subject}\n{$this->ticket->severity->getLabel()}",
+            'url' => $this->url(), 'button' => 'Open ticket', 'footer' => null,
         ]);
     }
 

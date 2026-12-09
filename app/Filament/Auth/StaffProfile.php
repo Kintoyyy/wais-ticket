@@ -3,11 +3,10 @@
 namespace App\Filament\Auth;
 
 use App\Filament\Support\RingPhone;
-use Filament\Auth\Pages\EditProfile;
 use Filament\Schemas\Schema;
 use Illuminate\Support\Arr;
 
-class StaffProfile extends EditProfile
+class StaffProfile extends Profile
 {
     public function content(Schema $schema): Schema
     {

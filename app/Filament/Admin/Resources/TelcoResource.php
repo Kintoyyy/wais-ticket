@@ -83,7 +83,7 @@ class TelcoResource extends Resource
                 Section::make('Right now')->columns(['default' => 2, 'md' => 4])->schema([
                     TextEntry::make('open')->label('Open tickets')->state(fn (Telco $record) => $active($record)->count()),
                     TextEntry::make('urgent')->label('Urgent')->state(fn (Telco $record) => $active($record)->whereIn('severity', [Severity::S1, Severity::S2])->count()),
-                    TextEntry::make('alerts')->label('Open alerts')->state(fn (Telco $record) => $record->monitorAlerts()->whereNotNull('open_key')->count()),
+                    TextEntry::make('alerts')->label('Open alerts')->state(fn (Telco $record) => $record->monitorAlerts()->unhandled()->count()),
                     TextEntry::make('monitoring')->label('LibreNMS')->badge()
                         ->state(fn (Telco $record) => self::monitoring($record)[0])->color(fn (Telco $record) => self::monitoring($record)[1])
                         ->tooltip(fn (Telco $record) => $record->librenmsConnection?->last_error),

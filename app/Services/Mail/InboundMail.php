@@ -3,13 +3,18 @@
 namespace App\Services\Mail;
 
 use App\Enums\EmailStatus;
+use App\Enums\Role;
 use App\Enums\TicketSource;
+use App\Filament\Admin\Pages\Inbox;
+use App\Filament\Admin\Resources\InboundEmailResource;
 use App\Models\InboundEmail;
 use App\Models\Ticket;
 use App\Models\User;
-use App\Notifications\CompanyTicketUpdate;
+use App\Notifications\StaffAlert;
 use App\Services\Tickets\TicketService;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Throwable;
@@ -21,25 +26,29 @@ class InboundMail
 
     private const HOURLY_LIMIT = 20;
 
+    /** So a flood of junk doesn't become a flood of alerts. */
+    private const TELL_EVERY_MINUTES = 5;
+
     private const MAX_FILES = 10;
 
     private const MAX_FILE_BYTES = 10 * 1024 * 1024;
 
     public function __construct(private TicketService $tickets) {}
 
+    /** Whether emails people send us end up here. */
+    public static function isOn(): bool
+    {
+        return filled(config('imap.mailboxes.default.host')) || ResendInbox::isOn();
+    }
+
     /** Null when this email was handled before. */
     public function receive(IncomingEmail $mail): ?InboundEmail
     {
-        if (InboundEmail::where('message_id', $mail->messageId)->exists()) {
+        if ($this->known($mail)) {
             return null;
         }
 
-        $email = new InboundEmail([
-            'message_id' => $mail->messageId,
-            'from_email' => mb_substr($mail->fromEmail, 0, 255),
-            'from_name' => $mail->fromName ? mb_substr($mail->fromName, 0, 255) : null,
-            'subject' => mb_substr($mail->subject, 0, 255),
-        ]);
+        $email = $this->describe($mail);
 
         $machine = $mail->automatic || $mail->fromEmail === '' || $mail->fromEmail === strtolower((string) config('support.email'))
             || preg_match('/^(mailer-daemon|postmaster|no-?reply)@/', $mail->fromEmail);
@@ -61,7 +70,7 @@ class InboundMail
         };
 
         if ($doubt) {
-            return $this->hold($email, $mail, $doubt);
+            return $this->tellStaff($this->hold($email, $mail, $doubt));
         }
 
         try {
@@ -75,7 +84,6 @@ class InboundMail
                 } else {
                     $new = $this->tickets->create(['subject' => $this->cleanSubject($mail->subject), 'description' => $body], TicketSource::Email, $sender, $files);
                     $email->ticket_id = $new->id;
-                    $sender->notify(new CompanyTicketUpdate($new, 'received'));
                 }
 
                 return $this->finish($email, EmailStatus::Ticketed);
@@ -83,8 +91,16 @@ class InboundMail
         } catch (Throwable $e) {
             report($e);
 
-            return $this->hold($email, $mail, 'Something went wrong adding this to a ticket');
+            return $this->tellStaff($this->hold($email, $mail, 'Something went wrong adding this to a ticket'));
         }
+    }
+
+    /** Our staff want an older or ignored email on a ticket. */
+    public function bringIn(IncomingEmail $mail): InboundEmail
+    {
+        $email = $this->known($mail) ?? $this->describe($mail);
+
+        return $email->exists && $email->status !== EmailStatus::Ignored ? $email : $this->hold($email, $mail, 'Waiting for a ticket');
     }
 
     /** @param  array<string, mixed>  $data  telco_id, issue_type_id */
@@ -132,6 +148,34 @@ class InboundMail
         $ticket = $ticket?->mergedInto ?? $ticket;
 
         return $ticket && $ticket->telco_id !== $sender?->telco_id ? [null, true] : [$ticket, false];
+    }
+
+    private function known(IncomingEmail $mail): ?InboundEmail
+    {
+        return InboundEmail::where('message_id', $mail->messageId)->when($mail->resendId, fn ($query, string $id) => $query->orWhere('resend_id', $id))->first();
+    }
+
+    private function describe(IncomingEmail $mail): InboundEmail
+    {
+        return new InboundEmail([
+            'message_id' => $mail->messageId,
+            'resend_id' => $mail->resendId,
+            'thread_id' => $mail->threadId,
+            'from_email' => mb_substr($mail->fromEmail, 0, 255),
+            'from_name' => $mail->fromName ? mb_substr($mail->fromName, 0, 255) : null,
+            'subject' => mb_substr($mail->subject, 0, 255),
+        ]);
+    }
+
+    /** Tickets have their own alerts. This is for emails that aren't on one. */
+    private function tellStaff(InboundEmail $email): InboundEmail
+    {
+        if (Cache::add('inbox.told', true, now()->addMinutes(self::TELL_EVERY_MINUTES))) {
+            $url = $email->thread_id ? Inbox::getUrl(['thread' => $email->thread_id], panel: 'admin') : InboundEmailResource::getUrl(panel: 'admin');
+            Notification::send(User::whereIn('role', Role::staff())->where('is_active', true)->get(), new StaffAlert('New email from '.($email->from_name ?: $email->from_email), $email->subject, $url));
+        }
+
+        return $email;
     }
 
     private function hold(InboundEmail $email, IncomingEmail $mail, string $reason): InboundEmail

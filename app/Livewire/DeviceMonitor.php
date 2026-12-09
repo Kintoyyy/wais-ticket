@@ -57,6 +57,7 @@ class DeviceMonitor extends Component
         $asset = Asset::with('connection')->findOrFail($this->assetId);
         abort_unless($asset->hasLiveMonitoring(), 404);
 
+        $faults = $asset->alerts()->unhandled()->with('ticket')->latest('raised_at')->limit(50)->get();
         $client = new LibreNmsClient($asset->connection);
         $days = isset(DeviceGraphController::DAYS[$this->days]) ? $this->days : 1;
         $log = isset(LibreNmsClient::LOGS[$this->log]) ? $this->log : 'eventlog';
@@ -67,6 +68,7 @@ class DeviceMonitor extends Component
 
         return view('livewire.device-monitor', [
             'asset' => $asset,
+            'faults' => $faults,
             'graphs' => $graphs,
             'logs' => $logs,
             'range' => $days,

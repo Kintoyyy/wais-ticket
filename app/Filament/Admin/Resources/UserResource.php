@@ -15,6 +15,7 @@ use Filament\Resources\Resource;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
 use Filament\Tables\Columns\IconColumn;
+use Filament\Tables\Columns\ImageColumn;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
@@ -42,7 +43,7 @@ class UserResource extends Resource
         return $schema->components([
             TextInput::make('name')->required()->maxLength(255),
             TextInput::make('email')->email()->required()->maxLength(255)->unique(ignoreRecord: true)
-                ->helperText('They sign in with this. Admins and company managers must verify it.'),
+                ->helperText('We email their invite here, so check that it is right.'),
             Select::make('role')->options(collect(Role::cases())->mapWithKeys(fn (Role $r) => [$r->value => $r->getLabel()])->all())->required()->live()
                 ->disabled(fn (?User $record) => $record?->is(auth()->user()) ?? false)->dehydrated(),
             Select::make('telco_id')->label('Company')->searchable()->required(fn (Get $get) => ! $isStaff($get))
@@ -64,6 +65,8 @@ class UserResource extends Resource
     public static function table(Table $table): Table
     {
         return $table->defaultSort('name')->columns([
+            ImageColumn::make('avatar_path')->label('')->disk('public')->visibility('public')->circular()->imageSize(32)
+                ->defaultImageUrl(fn (User $record) => filament()->getUserAvatarUrl($record)),
             TextColumn::make('name')->searchable()->description(fn (User $record) => $record->email),
             TextColumn::make('role')->badge(),
             TextColumn::make('telco.name')->label('Company')->placeholder('Our team'),

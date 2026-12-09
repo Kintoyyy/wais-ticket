@@ -7,6 +7,7 @@ use App\Notifications\Channels\TelegramChannel;
 use Filament\Notifications\Notification as PanelNotification;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
 
 class MonitoringDown extends Notification implements ShouldQueue
@@ -27,6 +28,7 @@ class MonitoringDown extends Notification implements ShouldQueue
         return array_keys(array_filter([
             'database' => true,
             TelegramChannel::class => config('services.telegram.bot_token') && $notifiable->telegram_chat_id,
+            'mail' => config('support.urgent_emails') && $notifiable->email_verified_at,
         ]));
     }
 
@@ -44,6 +46,13 @@ class MonitoringDown extends Notification implements ShouldQueue
     public function toTelegram(object $notifiable): string
     {
         return "{$this->headline()}\n{$this->error}";
+    }
+
+    public function toMail(object $notifiable): MailMessage
+    {
+        return (new MailMessage)->subject($this->headline())->view(['mail.notice', 'mail.notice-text'], [
+            'heading' => $this->headline(), 'body' => $this->error, 'url' => url("/admin/companies/{$this->telco->id}"), 'button' => 'Open company', 'footer' => null,
+        ]);
     }
 
     private function headline(): string

@@ -4,6 +4,8 @@ namespace App\Filament\Admin\Pages\Settings;
 
 use App\Models\User;
 use App\Notifications\StaffAlert;
+use App\Services\Mail\InboxException;
+use App\Services\Mail\ResendInbox;
 use DirectoryTree\ImapEngine\Laravel\Facades\Imap;
 use Filament\Actions\Action;
 use Filament\Forms\Components\Select;
@@ -37,12 +39,12 @@ class EmailSettings extends SettingsPage
         $reads = fn (Get $get): bool => filled($get(self::IMAP.'.host'));
 
         return [
-            Section::make('Sending')->description('For ticket updates, sign-up links and urgent alerts.')->columns(2)->schema([
+            Section::make('Sending')->description('For invites, ticket updates and alerts.')->columns(2)->schema([
                 Select::make('mail.default')->label('Send emails with')->options(fn () => array_replace(['log' => 'Nothing (off)', 'resend' => 'Resend', 'smtp' => 'Another mail server'], self::isReal($now = config('mail.default')) && ! in_array($now, ['resend', 'smtp'], true) ? [$now => ucfirst($now)] : []))
                     ->required()->selectablePlaceholder(false)->live()->columnSpanFull()
                     ->dehydrateStateUsing(fn (string $state) => $state === 'log' && ! self::isReal(config('mail.default')) ? config('mail.default') : $state),
                 $this->secret('mail.mailers.resend.password', 'Resend API key')->columnSpanFull()->visible($resend)
-                    ->required(fn () => blank(config('mail.mailers.resend.password')))->helperText('Get one at resend.com/api-keys.'),
+                    ->required(fn () => blank(config('mail.mailers.resend.password')))->helperText('Get one at resend.com/api-keys. It needs full access so the Inbox page works.'),
                 $this->server(self::SMTP, 'Mail server')->required($smtp)->visible($smtp)->helperText('With Gmail, use smtp.gmail.com, port 587 and an app password.'),
                 $this->port(self::SMTP)->required($smtp)->visible($smtp),
                 TextInput::make(self::SMTP.'.username')->label('Username')->maxLength(255)->autocomplete('off')->visible($smtp),
@@ -51,15 +53,20 @@ class EmailSettings extends SettingsPage
                     ->helperText(fn (Get $get) => $resend($get) ? 'Use a domain you have verified in Resend.' : null),
                 TextInput::make('mail.from.name')->label('Sender name')->maxLength(60)->visible($sends),
             ]),
-            Section::make('Receiving')->description('Emails to your support mailbox become tickets. With Gmail, use imap.gmail.com, port 993 and an app password.')->columns(2)->schema([
+            Section::make('Receiving')->description('Emails to your support address become tickets, and replies are added to theirs.')->schema([
+                TextInput::make('support.email')->label('Support address')->email()->maxLength(255)->helperText('Where companies write to you. Replies to ticket emails go here.'),
+                TextInput::make('services.resend.inbox')->label('Resend inbox ID')->uuid()->visible($resend)
+                    ->helperText('Your staff read and answer this inbox on the Inbox page. Leave blank to turn it off.'),
+            ]),
+            Section::make('Receiving from a mailbox')->description('Only if your support address is a normal mailbox. With Gmail, use imap.gmail.com, port 993 and an app password.')->columns(2)->collapsed(fn () => blank(config(self::IMAP.'.host')))->schema([
                 $this->server(self::IMAP, 'Mailbox server')->live(onBlur: true)->helperText('Leave blank to turn this off.'),
                 $this->port(self::IMAP)->required($reads),
                 TextInput::make(self::IMAP.'.username')->label('Username')->maxLength(255)->autocomplete('off')->required($reads),
                 $this->password(self::IMAP),
-                TextInput::make('support.email')->label('Support address')->email()->maxLength(255)->helperText('Where companies write to you. Replies to ticket emails go here.'),
             ]),
             Section::make('Who gets emailed')->schema([
-                Toggle::make('support.email_companies')->label('Email companies when we reply or fix something')->helperText('When this is off, they still see it in the portal.'),
+                Toggle::make('support.email_companies')->label('Email companies when a ticket is opened, answered, fixed or closed')->helperText('When this is off, they still see it in the portal.'),
+                Toggle::make('support.ticket_emails')->label('Email our team about new and assigned tickets'),
                 Toggle::make('support.urgent_emails')->label('Email our team about urgent problems'),
             ]),
         ];
@@ -72,7 +79,7 @@ class EmailSettings extends SettingsPage
                 $this->store();
                 self::sendTest(auth()->user());
             }),
-            Action::make('testReceiving')->label('Save and test the mailbox')->color('gray')->action(function (): void {
+            Action::make('testReceiving')->label('Save and test the inbox')->color('gray')->action(function (): void {
                 $this->store();
                 $this->tryMailbox();
             }),
@@ -105,6 +112,18 @@ class EmailSettings extends SettingsPage
 
     private function tryMailbox(): void
     {
+        if (ResendInbox::isOn()) {
+            try {
+                Notification::make()->success()->title('Connected to '.(app(ResendInbox::class)->details()['email_address'] ?? 'the inbox'))->send();
+            } catch (InboxException $e) {
+                Notification::make()->danger()->title('The inbox could not be opened')->body(e($e->getMessage()))->persistent()->send();
+            }
+        }
+
+        if (ResendInbox::isOn() && blank(config(self::IMAP.'.host'))) {
+            return;
+        }
+
         if (blank(config(self::IMAP.'.host'))) {
             Notification::make()->warning()->title('Fill in the mailbox first')->send();
 
