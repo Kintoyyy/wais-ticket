@@ -134,9 +134,9 @@ RestartSec=3
 WantedBy=multi-user.target
 UNIT
 }
-service wais-queue "Wais Ticket background work (emails, LibreNMS)" "queue:work --queue=alerts,default --sleep=2 --timeout=88 --max-time=3600"
+service wais-queue "Wais Ticket background work (emails, LibreNMS)" "queue:work --queue=alerts,mail,default --sleep=2 --timeout=88 --max-time=3600"
 # Alerts get their own worker, so a slow LibreNMS server never holds up a message.
-service wais-alerts "Wais Ticket alerts" "queue:work --queue=alerts --sleep=1 --timeout=30 --max-time=3600"
+service wais-alerts "Wais Ticket alerts" "queue:work --queue=alerts,mail --sleep=1 --timeout=30 --max-time=3600"
 service wais-live "Wais Ticket live messages" "reverb:start"
 echo "* * * * * www-data cd $APP && /usr/bin/php artisan schedule:run >/dev/null 2>&1" > /etc/cron.d/wais-ticket
 systemctl daemon-reload

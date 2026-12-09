@@ -115,7 +115,17 @@ it('is only for our staff', function () {
     $this->get(route('inbox.file', [EMAIL, OTHER]))->assertForbidden();
 });
 
+it('opens an email with one trip to Resend, and marks it read afterwards', function () {
+    $page = livewire(Inbox::class);
+    $before = Http::recorded()->count();
+    $page->call('open', THREAD)->assertSee('Nobody can connect');
+
+    expect(Http::recorded()->slice($before)->map(fn (array $pair) => $pair[0]->method().' '.parse_url($pair[0]->url(), PHP_URL_PATH))->values()->all())
+        ->toBe(['GET /inboxes/our-inbox/threads/'.THREAD.'/emails']);
+});
+
 it('shows an email and marks it read', function () {
+    $this->withoutDefer();
     livewire(Inbox::class)->call('open', THREAD)->assertSee('Nobody can connect')->assertSee('Not on a ticket');
 
     Http::assertSent(fn (Request $request) => $request->method() === 'PATCH' && $request['read'] === true);
@@ -189,6 +199,8 @@ describe('with a ticket', function () {
 
     it('keeps replies to outsiders from the company', function () {
         $this->email['from'] = 'Bob <bob@example.com>';
+        // Resend's answers are kept for a few seconds.
+        Cache::flush();
 
         livewire(Inbox::class)->call('open', THREAD)->fillForm(['body' => 'Between us'])->call('reply');
 

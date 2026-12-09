@@ -7,7 +7,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Schedule;
 
 // Two minutes: if a run dies, the next one must not wait a day for its lock to expire.
-Schedule::command('mail:fetch')->everyMinute()->withoutOverlapping(2)->runInBackground();
+Schedule::command('mail:fetch')->everyFifteenSeconds()->withoutOverlapping(2)->runInBackground();
 // First in line and on its own, so nothing slow holds up a ringing phone.
 Schedule::command('tickets:ring')->everyMinute()->withoutOverlapping(2)->runInBackground();
 Schedule::command('tickets:check-sla')->everyMinute()->withoutOverlapping(2);

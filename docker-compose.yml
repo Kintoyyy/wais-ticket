@@ -39,13 +39,13 @@ services:
   # Email, LibreNMS and other background work.
   queue:
     <<: *app
-    command: php artisan queue:work --queue=alerts,default --sleep=2 --timeout=88 --max-time=3600
+    command: php artisan queue:work --queue=alerts,mail,default --sleep=2 --timeout=88 --max-time=3600
     stop_grace_period: 95s
 
-  # Alerts get their own worker, so a slow LibreNMS server never holds up a message.
+  # Alerts and emails get their own worker, so a slow LibreNMS server never holds them up.
   alerts:
     <<: *app
-    command: php artisan queue:work --queue=alerts --sleep=1 --timeout=30 --max-time=3600
+    command: php artisan queue:work --queue=alerts,mail --sleep=1 --timeout=30 --max-time=3600
     stop_grace_period: 35s
 
   # Everything on a timer: checking mail and alerts, backups, reports.

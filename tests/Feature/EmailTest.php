@@ -9,8 +9,12 @@ use App\Models\InboundEmail;
 use App\Models\Telco;
 use App\Models\Ticket;
 use App\Models\User;
+use App\Notifications\CompanyNotice;
 use App\Notifications\CompanyTicketUpdate;
+use App\Notifications\Invite;
+use App\Notifications\MonitoringDown;
 use App\Notifications\StaffAlert;
+use App\Notifications\TicketAlert;
 use App\Services\Mail\InboundMail;
 use App\Services\Mail\IncomingEmail;
 use App\Services\Tickets\TicketService;
@@ -230,3 +234,7 @@ it('emails managers about an automatic ticket once we reply', function () {
 
     Notification::assertSentTo($manager, CompanyTicketUpdate::class);
 });
+
+it('sends emails from their own queue, so slow background work never holds them up', function (string $notification) {
+    expect((new ReflectionClass($notification))->newInstanceWithoutConstructor()->viaQueues()['mail'])->toBe('mail');
+})->with([CompanyTicketUpdate::class, Invite::class, StaffAlert::class, TicketAlert::class, MonitoringDown::class, CompanyNotice::class]);

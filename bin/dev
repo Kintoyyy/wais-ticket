@@ -3,9 +3,9 @@
 cd "$(dirname "$0")/.." || exit 1
 trap 'kill 0' EXIT INT TERM
 PORT="${PORT:-8000}"
-php artisan queue:listen --queue=alerts,default --sleep=2 --timeout=90 &
+php artisan queue:listen --queue=alerts,mail,default --sleep=2 --timeout=90 &
 # Alerts get their own worker, so a slow LibreNMS server never holds up a message.
-php artisan queue:listen --queue=alerts --sleep=1 --timeout=30 &
+php artisan queue:listen --queue=alerts,mail --sleep=1 --timeout=30 &
 grep -q '^BROADCAST_CONNECTION=reverb' .env && php artisan reverb:start > /dev/null &
 php artisan schedule:work > /dev/null &
 echo "Staff:   http://localhost:$PORT/admin"

@@ -35,7 +35,7 @@ class MonitoringDown extends Notification implements ShouldQueue
     /** Kept apart from slower work, so people hear straight away. @return array<string, string> */
     public function viaQueues(): array
     {
-        return ['database' => 'alerts', TelegramChannel::class => 'alerts'];
+        return ['database' => 'alerts', TelegramChannel::class => 'alerts', 'mail' => 'mail'];
     }
 
     public function toDatabase(object $notifiable): array

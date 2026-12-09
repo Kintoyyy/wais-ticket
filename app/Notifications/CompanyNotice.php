@@ -21,6 +21,12 @@ class CompanyNotice extends Notification implements ShouldQueue
         $this->afterCommit();
     }
 
+    /** Emails have their own worker, so slow background work never holds them up. @return array<string, string> */
+    public function viaQueues(): array
+    {
+        return ['mail' => 'mail'];
+    }
+
     public function via(object $notifiable): array
     {
         return ['mail'];

@@ -64,6 +64,10 @@ class Inbox extends Page
 
     public int $pages = 1;
 
+    /** Conversations opened here, shown as read before Resend's list catches up. @var list<string> */
+    #[Locked]
+    public array $seen = [];
+
     /** Emails whose pictures they asked to see. @var list<string> */
     public array $pictures = [];
 
@@ -123,13 +127,13 @@ class Inbox extends Page
             return;
         }
 
-        try {
-            if (! ($this->inbox()->thread($this->thread)['read'] ?? true)) {
-                $this->inbox()->markRead($this->thread);
-                Cache::put('inbox.unread', max(0, (int) Cache::get('inbox.unread') - 1), now()->addHour());
-            }
-        } catch (InboxException) {
-            // Showing it says what went wrong.
+        // The list already says whether it is new, so there is no need to ask Resend.
+        $row = collect($this->threads()['data'])->firstWhere('id', $this->thread);
+
+        if ($row && ! $row['read'] && ! in_array($this->thread, $this->seen, true)) {
+            $this->seen[] = $this->thread;
+            $this->inbox()->markReadLater($this->thread);
+            Cache::put('inbox.unread', max(0, (int) Cache::get('inbox.unread') - 1), now()->addHour());
         }
     }
 
@@ -353,10 +357,12 @@ class Inbox extends Page
     private function threads(): array
     {
         $found = ['data' => [], 'has_more' => false, 'problem' => null];
+        $this->inbox()->prefetch(isset(ResendInbox::FOLDERS[$this->folder]) ? $this->folder : 'inbox', $this->search, $this->thread && Str::isUuid($this->thread) ? $this->thread : null);
 
         try {
             for ($page = 0; $page < min($this->pages, self::MAX_PAGES); $page++) {
                 $next = $this->inbox()->threads(isset(ResendInbox::FOLDERS[$this->folder]) ? $this->folder : 'inbox', $this->search, $found['data'] ? end($found['data'])['id'] : null);
+                $next['data'] = array_map(fn (array $row) => in_array($row['id'], $this->seen, true) ? [...$row, 'read' => true] : $row, $next['data']);
                 $found = [...$found, 'data' => [...$found['data'], ...$next['data']], 'has_more' => $next['has_more']];
 
                 if (! $next['has_more']) {

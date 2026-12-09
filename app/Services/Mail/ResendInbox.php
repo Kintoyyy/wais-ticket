@@ -5,12 +5,15 @@ namespace App\Services\Mail;
 use App\Services\Tickets\TicketService;
 use DirectoryTree\ImapEngine\FileMessage;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\Pool;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+
+use function Illuminate\Support\defer;
 
 /** Our support inbox, which Resend keeps. See https://resend.com/docs/api-reference/inboxes/list-threads */
 class ResendInbox
@@ -49,9 +52,39 @@ class ResendInbox
     /** @return array{data: list<array<string, mixed>>, has_more: bool} newest first */
     public function threads(string $folder = 'inbox', string $search = '', ?string $after = null, int $limit = 30): array
     {
-        $query = array_filter(['folders' => $folder, 'query' => mb_substr(trim($search), 0, 256), 'after' => $after, 'limit' => $limit]);
+        [$path, $query] = $this->listing($folder, $search, $after, $limit);
 
-        return $this->remember('threads', $query, fn () => $this->ask('get', '/threads'.(isset($query['query']) ? '/search' : ''), $query));
+        return $this->remember('threads', $query, fn () => $this->ask('get', $path, $query));
+    }
+
+    /** Asks for the list and the open conversation at the same time, instead of one after the other. */
+    public function prefetch(string $folder, string $search, ?string $thread): void
+    {
+        [$path, $query] = $this->listing($folder, $search);
+        $wanted = array_filter([
+            $this->cacheKey('threads', $query) => [$path, $query],
+            $this->cacheKey('emails', [$thread]) => $thread ? ["/threads/{$thread}/emails", ['limit' => 100]] : null,
+        ]);
+        $wanted = array_filter($wanted, fn (string $key) => ! Cache::has($key), ARRAY_FILTER_USE_KEY);
+
+        if (count($wanted) < 2) {
+            return;
+        }
+
+        try {
+            $answers = Http::pool(fn (Pool $pool) => collect($wanted)->map(fn (array $ask, string $key) => $pool->as($key)
+                ->withToken((string) config('mail.mailers.resend.password'))->acceptJson()->connectTimeout(5)->timeout(15)
+                ->get(self::API.'/inboxes/'.config('services.resend.inbox').$ask[0], $ask[1]))->values()->all());
+        } catch (ConnectionException) {
+            return;
+        }
+
+        foreach ($answers as $key => $answer) {
+            // Anything that went wrong is asked again the usual way, which explains it.
+            if ($answer instanceof Response && $answer->successful()) {
+                Cache::put($key, $answer->json() ?? [], self::REMEMBER_SECONDS);
+            }
+        }
     }
 
     /** @return list<array<string, mixed>> oldest first */
@@ -74,6 +107,18 @@ class ResendInbox
     public function markRead(string $thread, bool $read = true): void
     {
         $this->change('patch', "/threads/{$thread}", ['read' => $read]);
+    }
+
+    /** Done after the page is sent, so nobody waits for it. The list catches up within seconds. */
+    public function markReadLater(string $thread): void
+    {
+        defer(function () use ($thread): void {
+            try {
+                $this->ask('patch', "/threads/{$thread}", ['read' => true]);
+            } catch (InboxException) {
+                // It just stays unread.
+            }
+        });
     }
 
     /**
@@ -166,9 +211,22 @@ class ResendInbox
         ]);
     }
 
+    /** @return array{string, array<string, mixed>} */
+    private function listing(string $folder, string $search, ?string $after = null, int $limit = 30): array
+    {
+        $query = array_filter(['folders' => $folder, 'query' => mb_substr(trim($search), 0, 256), 'after' => $after, 'limit' => $limit]);
+
+        return ['/threads'.(isset($query['query']) ? '/search' : ''), $query];
+    }
+
+    private function cacheKey(string $what, array $about): string
+    {
+        return "inbox.{$what}.".md5(json_encode([config('services.resend.inbox'), Cache::get(self::VERSION), $about]));
+    }
+
     private function remember(string $what, array $about, callable $ask): array
     {
-        return Cache::remember("inbox.{$what}.".md5(json_encode([config('services.resend.inbox'), Cache::get(self::VERSION), $about])), self::REMEMBER_SECONDS, $ask);
+        return Cache::remember($this->cacheKey($what, $about), self::REMEMBER_SECONDS, $ask);
     }
 
     private function change(string $method, string $path, array $data, ?string $key = null): array
