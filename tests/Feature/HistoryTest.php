@@ -31,7 +31,7 @@ beforeEach(function () {
     Notification::fake();
     config(['app.require_staff_mfa' => false]);
     Filament::setCurrentPanel('admin');
-    $this->telco = Telco::factory()->create();
+    $this->telco = Telco::factory()->withContacts()->create();
     $this->agent = User::factory()->create();
     $this->device = fn (string $name, ?Telco $telco = null) => Asset::create(['telco_id' => ($telco ?? $this->telco)->id, 'name' => $name, 'os' => 'routeros']);
     $this->router = ($this->device)('core-router');

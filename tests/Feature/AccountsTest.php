@@ -28,7 +28,7 @@ beforeEach(function () {
     config(['app.require_staff_mfa' => false]);
     Notification::fake();
     Filament::setCurrentPanel('portal');
-    $this->telco = Telco::factory()->create();
+    $this->telco = Telco::factory()->withContacts()->create();
     $this->manager = User::factory()->forTelco($this->telco, Role::TelcoManager)->create();
     $this->admin = User::factory()->role(Role::Admin)->create();
     $this->accounts = app(UserAccounts::class);

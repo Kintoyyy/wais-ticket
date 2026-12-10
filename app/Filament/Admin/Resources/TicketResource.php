@@ -22,11 +22,15 @@ use App\Models\ToolConnection;
 use App\Services\Ai\Assistant;
 use App\Services\Pager\Pager;
 use App\Services\Reports\MonthlyReports;
+use App\Services\Tickets\TicketService;
+use Filament\Actions\Action;
+use Filament\Actions\BulkAction;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\ToggleButtons;
 use Filament\Infolists\Components\TextEntry;
+use Filament\Notifications\Notification;
 use Filament\Resources\Resource;
 use Filament\Schemas\Components\Group;
 use Filament\Schemas\Components\Livewire;
@@ -38,6 +42,7 @@ use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\HtmlString;
 
 class TicketResource extends Resource
@@ -180,6 +185,37 @@ class TicketResource extends Resource
                 SelectFilter::make('status')->options(TicketStatus::class)->multiple(),
                 SelectFilter::make('severity')->options(Severity::class),
                 SelectFilter::make('issue_type_id')->label('Issue')->relationship('issueType', 'name'),
+            ])
+            ->toolbarActions([
+                self::deleteAction(BulkAction::make('delete'))
+                    ->label('Delete selected')
+                    ->modalDescription('These tickets, with their messages, files and history, are removed for good. This cannot be undone. Real tickets should be closed instead; this is for clearing out tests.')
+                    ->action(function (Collection $records): void {
+                        $records->each(fn (Ticket $ticket) => app(TicketService::class)->delete($ticket, auth()->user()));
+                        Notification::make()->success()->title(trans_choice('{1} 1 ticket deleted|[2,*] :count tickets deleted', $records->count()))->send();
+                    })
+                    ->deselectRecordsAfterCompletion(),
+            ]);
+    }
+
+    /**
+     * Deleting asks for the admin's own password, so a ticket can't vanish from an unlocked screen.
+     *
+     * @template T of Action
+     *
+     * @param  T  $action
+     * @return T
+     */
+    public static function deleteAction(Action $action): Action
+    {
+        return $action->label('Delete for good')->icon('heroicon-m-trash')->color('danger')
+            ->visible(fn () => auth()->user()?->can('deleteAny', Ticket::class))
+            ->modalHeading('Delete for good?')
+            ->modalDescription('The ticket, with its messages, files and history, is removed for good. This cannot be undone. Real tickets should be closed instead; this is for clearing out tests.')
+            ->modalSubmitActionLabel('Delete')
+            ->schema([
+                TextInput::make('password')->label('Your password')->password()->revealable()->required()->currentPassword()
+                    ->validationMessages(['current_password' => 'That is not your password.']),
             ]);
     }
 

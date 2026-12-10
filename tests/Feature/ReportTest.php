@@ -19,7 +19,7 @@ beforeEach(function () {
     Notification::fake();
     config(['app.require_staff_mfa' => false]);
     $this->travelTo(CarbonImmutable::parse('2026-12-08 12:00', 'Asia/Manila'));
-    $this->telco = Telco::factory()->create();
+    $this->telco = Telco::factory()->withContacts()->create();
     $this->boss = User::factory()->role(Role::Supervisor)->create();
     $this->manager = User::factory()->forTelco($this->telco, Role::TelcoManager)->create();
     $this->ticket = function (string $opened, array $with = []): Ticket {

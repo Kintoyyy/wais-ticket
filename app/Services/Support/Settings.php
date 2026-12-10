@@ -23,7 +23,7 @@ class Settings
         'support.email', 'support.email_companies', 'support.urgent_emails', 'support.ticket_emails', 'support.monthly_reports', 'support.payment_reminders',
         'support.business.days', 'support.business.start', 'support.business.end',
         'support.tickets.auto_assign', 'support.tickets.auto_close_days', 'support.tickets.reopen_days',
-        'support.pager.enabled', 'support.pager.partial', 'support.pager.escalate_minutes',
+        'support.pager.enabled', 'support.pager.partial', 'support.pager.escalate_minutes', 'support.pager.steps', 'services.semaphore.sender',
         'support.late.warn_percent', 'support.late.repeat_minutes', 'support.late.repeats',
         'support.passwords.min', 'support.passwords.temporary_days',
         'support.backup.at', 'support.backup.keep_days',
@@ -32,7 +32,7 @@ class Settings
 
     /** Saved, but never shown again. */
     public const SECRETS = [
-        'mail.mailers.smtp.password', 'mail.mailers.resend.password', 'imap.mailboxes.default.password', 'services.ai.key', 'services.telegram.bot_token', 'support.backup.password',
+        'mail.mailers.smtp.password', 'mail.mailers.resend.password', 'imap.mailboxes.default.password', 'services.ai.key', 'services.telegram.bot_token', 'services.semaphore.key', 'support.backup.password',
     ];
 
     /** @var array<string, mixed> */

@@ -15,6 +15,7 @@ use App\Models\TicketMessage;
 use App\Models\TicketRead;
 use App\Models\User;
 use App\Services\Ai\Assistant;
+use App\Services\Pager\Pager;
 use App\Services\Tickets\TicketService;
 use Filament\Actions\Action;
 use Filament\Actions\Concerns\InteractsWithActions;
@@ -328,6 +329,7 @@ class TicketConversation extends Component implements HasActions, HasSchemas
             'assigned' => empty($data['to']) ? "{$who} unassigned this ticket" : (empty($data['auto']) ? "{$who} assigned this to {$data['to']}" : "Automatically assigned to {$data['to']}"),
             'merged' => "{$who} merged {$data['from']} into this ticket",
             'rang' => 'Rang '.($data['who'] ?? 'someone').'\'s phone',
+            'paged' => 'Sent '.($data['who'] ?? 'someone').' a '.(Pager::CHANNELS[$data['how'] ?? ''] ?? 'message'),
             'acknowledged' => "{$who} is on it",
             'rated' => "{$who} rated our help ".($data['stars'] ?? '?').' of 5',
             'details_changed' => "{$who} updated the details",

@@ -30,6 +30,13 @@ return [
         'enabled' => false,
         'partial' => true, // Ring for S2 as well as S1?
         'escalate_minutes' => 5, // Then the supervisors' phones ring too.
+        // How each person is reached, in order. Each step waits this many minutes after the one before, unless someone is on it by then.
+        'steps' => [
+            ['channel' => 'web', 'wait' => 0],
+            ['channel' => 'ntfy', 'wait' => 0],
+            ['channel' => 'telegram', 'wait' => 2],
+            ['channel' => 'sms', 'wait' => 5],
+        ],
     ],
 
     'email_companies' => true,

@@ -16,12 +16,14 @@ class PagerCall extends Model
 
     protected $guarded = ['id'];
 
-    protected $attributes = ['rings' => 0];
+    protected $attributes = ['rings' => 0, 'steps_done' => 0];
 
     protected function casts(): array
     {
         return [
             'next_at' => 'datetime',
+            'step_at' => 'datetime',
+            'steps_done' => 'integer',
             'stopped_at' => 'datetime',
         ];
     }

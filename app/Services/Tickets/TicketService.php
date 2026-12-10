@@ -8,7 +8,9 @@ use App\Enums\Severity;
 use App\Enums\TicketSource;
 use App\Enums\TicketStatus;
 use App\Jobs\CheckPager;
+use App\Models\AiNote;
 use App\Models\Asset;
+use App\Models\Attachment;
 use App\Models\Escalation;
 use App\Models\IssueType;
 use App\Models\Site;
@@ -24,9 +26,11 @@ use App\Services\Support\SlaClock;
 use Carbon\CarbonInterface;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Notifications\DatabaseNotification;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
@@ -287,6 +291,30 @@ class TicketService
                 }
             }
         });
+    }
+
+    /**
+     * Removes a ticket for good, with its messages, files and history. Meant for clearing out tests:
+     * real tickets are closed or merged instead, so only admins may do this.
+     */
+    public function delete(Ticket $ticket, User $actor): void
+    {
+        if (! $actor->can('delete', $ticket)) {
+            throw new AuthorizationException('Only admins can delete tickets.');
+        }
+
+        DB::transaction(function () use ($ticket): void {
+            // One by one, so each file leaves the disk too.
+            Attachment::withoutGlobalScopes()->where('ticket_id', $ticket->id)->get()->each->delete();
+            AiNote::whereMorphedTo('subject', $ticket)->delete();
+            // Bell notifications that would now open a missing page.
+            DatabaseNotification::query()->where(fn (Builder $query) => collect(['"', '/', '?', '#'])
+                ->each(fn (string $end) => $query->orWhere('data', 'like', "%tickets_/{$ticket->id}{$end}%")
+                    ->orWhere('data', 'like', "%tickets/{$ticket->id}{$end}%")))->delete();
+            $ticket->delete();
+        });
+
+        Log::notice("Ticket {$ticket->number} deleted", ['by' => $actor->email, 'telco_id' => $ticket->telco_id, 'subject' => $ticket->subject]);
     }
 
     public function merge(Ticket $source, Ticket $target, User $actor): void

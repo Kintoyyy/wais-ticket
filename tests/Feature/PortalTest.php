@@ -36,7 +36,7 @@ beforeEach(function () {
     Notification::fake();
     Storage::fake('local');
     Filament::setCurrentPanel('portal');
-    [$this->telco, $this->other] = Telco::factory()->count(2)->create()->all();
+    [$this->telco, $this->other] = Telco::factory()->count(2)->withContacts()->create()->all();
     $this->user = User::factory()->forTelco($this->telco)->create();
     $this->manager = User::factory()->forTelco($this->telco, Role::TelcoManager)->create();
     $this->outsider = User::factory()->forTelco($this->other)->create();

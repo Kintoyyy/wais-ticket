@@ -6,6 +6,7 @@
             <div>
                 @if ($c->phone)<a href="tel:{{ preg_replace('/[^+\d]/', '', $c->phone) }}" style="text-decoration:underline">{{ $c->phone }}</a>@endif
                 @if ($c->email)<a href="mailto:{{ $c->email }}" style="text-decoration:underline">{{ $c->email }}</a>@endif
+                @if ($c->messenger && preg_match(\App\Filament\Support\ContactFields::MESSENGER, $c->messenger))<a href="{{ $c->messenger }}" target="_blank" rel="noopener noreferrer" style="text-decoration:underline">Messenger</a>@endif
             </div>
             <div style="opacity:.7">{{ collect([$c->preferred_channel ? "Prefers {$c->preferred_channel}" : null, $c->available_hours, $c->instructions])->filter()->implode(' · ') }}</div>
         </div>

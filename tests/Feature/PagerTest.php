@@ -243,7 +243,7 @@ it('waits longer when the free limit is used up', function () {
     ($this->file)();
     ($this->minutes)(4);
 
-    expect($tries)->toBe(1)->and(PagerCall::sole()->error)->toContain('free limit');
+    expect($tries)->toBe(1)->and(PagerCall::where('user_id', $this->agent->id)->sole()->error)->toContain('free limit');
 });
 
 it('gives up in the end', function () {
@@ -280,13 +280,13 @@ it('has a button on the ticket', function () {
 it('lets people set up and test their own phone', function () {
     $this->actingAs($admin = User::factory()->role(Role::Admin)->create());
     $press = fn (string $name) => livewire(StaffProfile::class)->callAction(TestAction::make($name)->schemaComponent('phone', schema: 'content'));
-    livewire(PagerSettings::class)->assertSee("{$admin->name}: not set up yet");
+    livewire(PagerSettings::class)->assertSee("{$admin->name}: only web notifications");
 
     $press('setUpPhone');
     $topic = $admin->fresh()->ntfy_topic;
     expect($topic)->toStartWith('wais-')->and(DB::table('users')->find($admin->id)->ntfy_topic)->not->toContain($topic);
     $this->get('/admin/profile')->assertSee($topic)->assertSee("ntfy://ntfy.sh/{$topic}");
-    livewire(PagerSettings::class)->assertSee("{$admin->name}: ready");
+    livewire(PagerSettings::class)->assertSee("{$admin->name}: phone app (ntfy)");
 
     $press('ringPhone')->assertNotified('Your phone should ring now');
     expect($this->rang)->toBe([$topic]);

@@ -60,6 +60,13 @@ return [
         'note' => env('UPDATES_PATH', storage_path('app')).'/update-requested',
     ],
 
+    /** Text messages to Philippine mobile numbers, for paging. */
+    'semaphore' => [
+        'key' => env('SEMAPHORE_API_KEY'),
+        // Must be registered with Semaphore first. Empty uses the account's default.
+        'sender' => env('SEMAPHORE_SENDER_NAME'),
+    ],
+
     /** The free app that rings our phones. Can be our own server instead. */
     'ntfy' => [
         'url' => rtrim(env('NTFY_URL', 'https://ntfy.sh'), '/'),

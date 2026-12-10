@@ -161,6 +161,12 @@ class ViewTicket extends ViewRecord
                             $this->redirect(TicketResource::getUrl('view', ['record' => $target]));
                         }
                     }),
+                TicketResource::deleteAction(Action::make('delete'))
+                    ->action(function (Ticket $record) use ($service): void {
+                        $service->delete($record, auth()->user());
+                        Notification::make()->success()->title("{$record->number} deleted")->send();
+                        $this->redirect(TicketResource::getUrl());
+                    }),
             ]),
         ];
     }

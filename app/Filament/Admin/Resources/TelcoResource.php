@@ -7,8 +7,11 @@ use App\Enums\Severity;
 use App\Filament\Admin\Resources\TelcoResource\Pages;
 use App\Filament\Admin\Resources\TelcoResource\RelationManagers as RM;
 use App\Livewire\AiHelp;
+use App\Livewire\ProxmoxOverview;
+use App\Models\AiNote;
 use App\Models\Telco;
 use App\Models\Ticket;
+use App\Models\ToolConnection;
 use App\Models\User;
 use App\Services\Ai\Assistant;
 use Filament\Forms\Components\FileUpload;
@@ -93,8 +96,10 @@ class TelcoResource extends Resource
                             ->selectRaw('asset_id, count(*) as total')->groupBy('asset_id')->havingRaw('count(*) > 1')->orderByDesc('total')->limit(3)->with('asset')->get()
                             ->map(fn (Ticket $t) => "{$t->asset?->name} ({$t->total})")->all())->badge()->color('gray'),
                 ]),
-                Section::make('Do any devices have a problem?')->visible(fn (Telco $record) => Assistant::enabled() && $record->is_active && $record->assets()->whereNull('archived_at')->exists())
-                    ->schema([Livewire::make(AiHelp::class)->key('ai')]),
+                Section::make('Virtual machines and containers')->icon('heroicon-o-server-stack')->collapsible()->persistCollapsed()->id('vms')
+                    ->description('From Proxmox. Click a name to see its tasks.')
+                    ->visible(fn (Telco $record) => $record->toolConnections()->where(['kind' => ToolConnection::PROXMOX, 'is_enabled' => true])->exists())
+                    ->schema([Livewire::make(ProxmoxOverview::class)->key('proxmox')->lazy()]),
                 Section::make('Network')->columns(2)->schema([
                     TextEntry::make('asn')->label('ASN')->placeholder('Not set'),
                     TextEntry::make('technology')->placeholder('Not set'),
@@ -104,9 +109,35 @@ class TelcoResource extends Resource
                     TextEntry::make('upstream_list')->label('Upstream providers')->placeholder('Not set')->listWithLineBreaks()
                         ->state(fn (Telco $record) => collect($record->upstreams)->map(fn ($u) => trim(($u['name'] ?? '').' '.($u['hotline'] ?? '')))->filter()->all()),
                 ]),
+                // Long, so it starts closed below the rest. It remembers whether you opened it.
+                Section::make('Do any devices have a problem?')->icon('heroicon-o-sparkles')->collapsible()->collapsed()->persistCollapsed()->id('device-check')
+                    ->description(fn (Telco $record) => self::deviceCheckSummary($record))
+                    ->visible(fn (Telco $record) => Assistant::enabled() && $record->is_active && $record->assets()->whereNull('archived_at')->exists())
+                    ->schema([Livewire::make(AiHelp::class)->key('ai')]),
             ])->columnSpan(['lg' => 2]),
             Section::make('Who to call')->schema([View::make('filament.contacts')])->columnSpan(['lg' => 1]),
         ]);
+    }
+
+    /** What the AI found last time, so the closed box still says whether it is worth opening. */
+    private static function deviceCheckSummary(Telco $telco): string
+    {
+        $answer = AiNote::lastAnswerFor($telco);
+
+        if (! $answer) {
+            return 'Not checked yet. Open to ask the AI.';
+        }
+
+        $found = collect($answer->result['devices'] ?? []);
+        $problems = $found->where('status', 'problem')->count();
+        $watch = $found->where('status', 'watch')->count();
+
+        return implode(' ', array_filter([
+            $problems ? str('device')->plural($problems, prependCount: true).' with a problem.' : null,
+            $watch ? "{$watch} to keep an eye on." : null,
+            $problems + $watch === 0 ? 'Nothing found.' : null,
+            'Checked '.$answer->created_at->diffForHumans().'.',
+        ]));
     }
 
     /** @return array{string, string} */

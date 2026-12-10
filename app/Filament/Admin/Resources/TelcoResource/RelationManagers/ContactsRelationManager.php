@@ -49,6 +49,8 @@ class ContactsRelationManager extends RelationManager
                     ->tooltip(fn (TelcoContact $record) => collect([$record->deleteAskedBy?->name, $record->delete_reason])->filter()->implode(': ')),
                 TextColumn::make('phone')->copyable(),
                 TextColumn::make('email')->copyable(),
+                TextColumn::make('messenger')->label('Messenger')->visibleFrom('lg')->placeholder('–')
+                    ->formatStateUsing(fn () => 'Open')->url(fn (TelcoContact $record) => preg_match(ContactFields::MESSENGER, (string) $record->messenger) ? $record->messenger : null, shouldOpenInNewTab: true)->color('primary'),
                 TextColumn::make('available_hours'),
                 TextColumn::make('instructions')->wrap(),
             ])

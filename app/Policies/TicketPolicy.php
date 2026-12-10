@@ -32,14 +32,14 @@ class TicketPolicy
         return $user->isStaff();
     }
 
-    /** Tickets are a record of what happened: they are closed or merged, never deleted. */
+    /** Tickets are a record of what happened, so only admins may delete one, to clear out tests. */
     public function delete(User $user, Ticket $ticket): bool
     {
-        return false;
+        return $user->isAdmin();
     }
 
     public function deleteAny(User $user): bool
     {
-        return false;
+        return $user->isAdmin();
     }
 }

@@ -44,6 +44,8 @@ class ContactResource extends Resource
                 TextColumn::make('escalation_level')->label('When to call')->visibleFrom('md')->badge()->color('gray')->formatStateUsing(fn (int $state) => ContactFields::LEVELS[$state] ?? $state),
                 TextColumn::make('phone')->visibleFrom('md'),
                 TextColumn::make('email')->visibleFrom('lg'),
+                TextColumn::make('messenger')->label('Messenger')->visibleFrom('lg')->placeholder('–')
+                    ->formatStateUsing(fn () => 'Open')->url(fn (TelcoContact $record) => preg_match(ContactFields::MESSENGER, (string) $record->messenger) ? $record->messenger : null, shouldOpenInNewTab: true)->color('primary'),
                 TextColumn::make('available_hours')->label('Hours')->visibleFrom('lg'),
             ])
             ->recordActions([

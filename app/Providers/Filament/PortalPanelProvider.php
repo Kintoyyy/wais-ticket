@@ -2,9 +2,11 @@
 
 namespace App\Providers\Filament;
 
+use App\Filament\Auth\AddContacts;
 use App\Filament\Auth\Profile;
 use App\Filament\Auth\RequestPasswordReset;
 use App\Filament\Auth\SetPassword;
+use App\Http\Middleware\RequireCompanyContacts;
 use App\Http\Middleware\RequireNewPassword;
 use App\Livewire\Guide;
 use Filament\Actions\Action;
@@ -41,8 +43,11 @@ class PortalPanelProvider extends PanelProvider
             ->login()
             ->passwordReset(RequestPasswordReset::class)
             ->emailVerification()
-            ->livewireComponents([SetPassword::class])
-            ->authenticatedRoutes(fn () => Route::get('/set-password', SetPassword::class)->name('auth.set-password'))
+            ->livewireComponents([SetPassword::class, AddContacts::class])
+            ->authenticatedRoutes(function (): void {
+                Route::get('/set-password', SetPassword::class)->name('auth.set-password');
+                Route::get('/add-contacts', AddContacts::class)->name('auth.add-contacts');
+            })
             ->profile(Profile::class)
             ->multiFactorAuthentication([AppAuthentication::make()->recoverable()])
             ->maxContentWidth(Width::Full)
@@ -73,6 +78,6 @@ class PortalPanelProvider extends PanelProvider
             ->authMiddleware([
                 Authenticate::class,
             ])
-            ->authMiddleware([RequireNewPassword::class], isPersistent: true);
+            ->authMiddleware([RequireNewPassword::class, RequireCompanyContacts::class], isPersistent: true);
     }
 }

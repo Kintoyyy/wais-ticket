@@ -7,17 +7,28 @@ use App\Enums\TicketStatus;
 use App\Models\PagerCall;
 use App\Models\Ticket;
 use App\Models\User;
+use App\Notifications\PageAlert;
 use App\Services\Support\OnCall;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\URL;
+use Illuminate\Support\Str;
+use RuntimeException;
+use Throwable;
 
-/** Rings whoever is on call about an urgent ticket until someone acknowledges it. */
+/** Reaches whoever is on call about an urgent ticket, one way after another in the order set in Settings, until someone acknowledges it. */
 class Pager
 {
     /** Nobody is coming by then, and the usual late alerts have gone out too. */
     private const GIVE_UP_HOURS = 4;
+
+    /** The ways the pager can reach someone, as people see them. */
+    public const CHANNELS = ['web' => 'web notification', 'ntfy' => 'phone app (ntfy)', 'telegram' => 'Telegram message', 'sms' => 'text message', 'email' => 'email'];
+
+    /** The ways that make a sound on a phone. */
+    private const WAKING = ['ntfy', 'telegram', 'sms'];
 
     /** Every minute at first, then every 5: ntfy's free service allows 250 messages a day. */
     private const QUICK_RINGS = 5;
@@ -84,24 +95,104 @@ class Pager
 
     /**
      * @param  Collection<int, User>  $people
-     * @return bool whether anyone's phone is ringing
+     * @return bool whether anyone can be woken up: a phone app, Telegram or a text that is working
      */
     private function ringAll(Ticket $ticket, Collection $people): bool
     {
         $current = $ticket->pagerCalls()->current()->get()->toBase()->keyBy('user_id');
-        $ringing = false;
+        $steps = self::steps();
+        $woken = false;
 
-        foreach ($people->filter(fn (User $user) => filled($user->ntfy_topic)) as $person) {
-            $call = $current[$person->id] ?? $ticket->pagerCalls()->create(['user_id' => $person->id]);
+        foreach ($people as $person) {
+            $ways = collect($steps)->pluck('channel')->filter(fn (string $channel) => self::canReach($person, $channel));
 
-            if (! $call->next_at?->isFuture()) {
-                $this->ringOne($ticket, $person, $call);
+            if ($ways->isEmpty()) {
+                continue;
             }
 
-            $ringing = $ringing || ! $call->error;
+            $call = $current[$person->id] ?? $ticket->pagerCalls()->create(['user_id' => $person->id]);
+            $this->advance($ticket, $person, $call, $steps);
+
+            $woken = $woken || ($ways->intersect(self::WAKING)->isNotEmpty() && ! $call->error);
         }
 
-        return $ringing;
+        return $woken;
+    }
+
+    /**
+     * The ways to reach someone, in order, and how many minutes each waits after the one before.
+     *
+     * @return list<array{channel: string, wait: int}>
+     */
+    public static function steps(): array
+    {
+        return collect(config('support.pager.steps'))->values()
+            ->filter(fn (mixed $step) => is_array($step) && array_key_exists($step['channel'] ?? null, self::CHANNELS))
+            ->unique('channel')
+            ->map(fn (array $step) => ['channel' => $step['channel'], 'wait' => max(0, (int) ($step['wait'] ?? 0))])
+            ->values()->all();
+    }
+
+    /** Whether this way can reach this person at all: it is set up, and so are they. */
+    public static function canReach(User $person, string $channel): bool
+    {
+        return match ($channel) {
+            'web' => true,
+            'ntfy' => filled($person->ntfy_topic),
+            'telegram' => filled(config('services.telegram.bot_token')) && filled($person->telegram_chat_id),
+            'sms' => Semaphore::enabled() && Semaphore::number($person->phone) !== null,
+            'email' => $person->email_verified_at !== null,
+            default => false,
+        };
+    }
+
+    /** Starts every step that is due. One that can't reach them is passed over, and the next one's wait counts from when it was due. */
+    private function advance(Ticket $ticket, User $person, PagerCall $call, array $steps): void
+    {
+        while ($call->steps_done < count($steps)) {
+            $step = $steps[$call->steps_done];
+            $due = ($call->step_at ?? $call->created_at)->copy()->addMinutes($step['wait']);
+
+            if ($due->isFuture()) {
+                break;
+            }
+
+            if ($step['channel'] !== 'ntfy' && self::canReach($person, $step['channel']) && ! $this->notify($ticket, $person, $call, $step['channel'])) {
+                // Already told about another ticket a moment ago. It goes out next minute.
+                break;
+            }
+
+            $call->update(['steps_done' => $call->steps_done + 1, 'step_at' => $due]);
+        }
+
+        $ntfy = array_search('ntfy', array_column($steps, 'channel'), true);
+
+        if ($ntfy !== false && $ntfy < $call->steps_done && filled($person->ntfy_topic) && ! $call->next_at?->isFuture()) {
+            $this->ringOne($ticket, $person, $call);
+        }
+    }
+
+    /** @return bool false when it should wait a minute, so many urgent tickets at once don't each send a text */
+    private function notify(Ticket $ticket, User $person, PagerCall $call, string $channel): bool
+    {
+        if ($channel !== 'web' && ! Cache::add("pager:{$channel}:{$person->id}", true, 50)) {
+            return false;
+        }
+
+        try {
+            Notification::sendNow($person, new PageAlert($ticket, $channel));
+            $call->update(['error' => null]);
+
+            if ($channel !== 'web') {
+                $ticket->events()->create(['type' => 'paged', 'data' => ['who' => $person->name, 'how' => $channel]]);
+            }
+        } catch (Throwable $e) {
+            // The next step is there for when this one fails.
+            $call->update(['error' => Str::limit($e instanceof PagerException || $e instanceof RuntimeException ? $e->getMessage() : 'Could not send the '.self::CHANNELS[$channel].'.', 250)]);
+            report($e);
+        }
+
+        return true;
     }
 
     private function ringOne(Ticket $ticket, User $person, PagerCall $call): void
