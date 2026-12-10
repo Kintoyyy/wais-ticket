@@ -82,7 +82,8 @@ class TelcoResource extends Resource
         $active = fn (Telco $record) => Ticket::active()->where('telco_id', $record->id);
 
         return $schema->columns(['default' => 1, 'lg' => 3])->components([
-            View::make('filament.warnings')->columnSpanFull(),
+            View::make('filament.warnings')->columnSpanFull()
+                ->visible(fn (Telco $record) => $record->notes()->warnings()->exists() || $record->maintenanceWindows()->where('starts_at', '<=', now())->where('ends_at', '>=', now())->exists()),
             Group::make([
                 Section::make('Right now')->columns(['default' => 2, 'md' => 4])->schema([
                     TextEntry::make('open')->label('Open tickets')->state(fn (Telco $record) => $active($record)->count()),
@@ -100,6 +101,15 @@ class TelcoResource extends Resource
                     ->description('From Proxmox. Click a name to see its tasks.')
                     ->visible(fn (Telco $record) => $record->toolConnections()->where(['kind' => ToolConnection::PROXMOX, 'is_enabled' => true])->exists())
                     ->schema([Livewire::make(ProxmoxOverview::class)->key('proxmox')->lazy()]),
+                // Long, so it starts closed below the rest. It remembers whether you opened it.
+                Section::make('Do any devices have a problem?')->icon('heroicon-o-sparkles')->collapsible()->collapsed()->persistCollapsed()->id('device-check')
+                    ->description(fn (Telco $record) => self::deviceCheckSummary($record))
+                    ->visible(fn (Telco $record) => Assistant::enabled() && $record->is_active && $record->assets()->whereNull('archived_at')->exists())
+                    ->schema([Livewire::make(AiHelp::class)->key('ai')]),
+            ])->columnSpan(['lg' => 2]),
+            // Short facts sit beside the summary, so the page stays short.
+            Group::make([
+                Section::make('Who to call')->schema([View::make('filament.contacts')]),
                 Section::make('Network')->columns(2)->schema([
                     TextEntry::make('asn')->label('ASN')->placeholder('Not set'),
                     TextEntry::make('technology')->placeholder('Not set'),
@@ -109,13 +119,7 @@ class TelcoResource extends Resource
                     TextEntry::make('upstream_list')->label('Upstream providers')->placeholder('Not set')->listWithLineBreaks()
                         ->state(fn (Telco $record) => collect($record->upstreams)->map(fn ($u) => trim(($u['name'] ?? '').' '.($u['hotline'] ?? '')))->filter()->all()),
                 ]),
-                // Long, so it starts closed below the rest. It remembers whether you opened it.
-                Section::make('Do any devices have a problem?')->icon('heroicon-o-sparkles')->collapsible()->collapsed()->persistCollapsed()->id('device-check')
-                    ->description(fn (Telco $record) => self::deviceCheckSummary($record))
-                    ->visible(fn (Telco $record) => Assistant::enabled() && $record->is_active && $record->assets()->whereNull('archived_at')->exists())
-                    ->schema([Livewire::make(AiHelp::class)->key('ai')]),
-            ])->columnSpan(['lg' => 2]),
-            Section::make('Who to call')->schema([View::make('filament.contacts')])->columnSpan(['lg' => 1]),
+            ])->columnSpan(['lg' => 1]),
         ]);
     }
 

@@ -13,16 +13,34 @@ use App\Services\Tools\OxidizedClient;
 use App\Services\Tools\ProxmoxClient;
 use App\Services\Tools\ToolClient;
 use App\Services\Tools\ToolException;
+use BackedEnum;
 use Filament\Actions\Action;
 use Filament\Actions\EditAction;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\ViewRecord;
+use Illuminate\Contracts\Support\Htmlable;
 
 class ViewTelco extends ViewRecord
 {
     protected static string $resource = TelcoResource::class;
+
+    /** The summary is a tab beside Notes, Contacts and the rest, so none of them sits below a long page. */
+    public function hasCombinedRelationManagerTabsWithContent(): bool
+    {
+        return true;
+    }
+
+    public function getContentTabLabel(): ?string
+    {
+        return 'Overview';
+    }
+
+    public function getContentTabIcon(): string|BackedEnum|Htmlable|null
+    {
+        return 'heroicon-m-squares-2x2';
+    }
 
     public function getTitle(): string
     {
