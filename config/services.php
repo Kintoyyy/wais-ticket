@@ -55,6 +55,8 @@ return [
     /** Lets a push to GitHub update the server. Set up with: sudo ./deploy.sh auto-update */
     'github' => [
         'webhook_secret' => env('GITHUB_WEBHOOK_SECRET'),
+        // Where deploy.sh and the app leave notes for each other.
+        'updates' => env('UPDATES_PATH', storage_path('app')),
         'note' => env('UPDATES_PATH', storage_path('app')).'/update-requested',
     ],
 

@@ -104,6 +104,8 @@ sudo ./deploy.sh auto-update
 
 It prints an address and a secret. Add them on GitHub, under the repository's **Settings → Webhooks → Add webhook**, with the content type `application/json`.
 
+The server also looks on GitHub every hour. **Settings → Version and updates** shows which version is running and what is newer, with an **Update now** button. That button works without the webhook too.
+
 From then on, **anyone who can push to `main` can change the live server**, so be careful who you add to the repository.
 
 **Settings → System check** shows the last update. Admins and supervisors are told if one fails. To see why:
@@ -115,7 +117,7 @@ sudo journalctl -u wais-ticket-update -n 50
 After going back to an older version, updates wait until you run `git checkout main`. To turn them off:
 
 ```bash
-sudo systemctl disable --now wais-ticket-update.path
+sudo systemctl disable --now wais-ticket-update.path wais-ticket-update.timer
 ```
 
 ## Backups

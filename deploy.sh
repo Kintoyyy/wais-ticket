@@ -116,6 +116,22 @@ follows_github() { [[ -d .git ]] && repo rev-parse --abbrev-ref '@{upstream}' > 
 
 report() { docker compose exec -T -u www-data app php artisan updates:report "$@" > /dev/null; }
 
+# One line per version: commit, date and title. The app reads them in the same format.
+VERSION_FORMAT='%H%x09%cI%x09%s'
+
+# Lists the versions on GitHub that are newer than this one, for the app to show.
+list_newer() {
+    repo log --format="$VERSION_FORMAT" 'HEAD..@{upstream}' > updates/available.new
+    mv updates/available.new updates/available
+}
+
+# Looks on GitHub for newer versions without installing them.
+check() {
+    follows_github || return 0
+    repo fetch --quiet
+    list_newer
+}
+
 # Makes every push to GitHub update the server.
 auto_update() {
     [[ $EUID -eq 0 ]] || fail 'Use sudo: sudo ./deploy.sh auto-update'
@@ -149,12 +165,26 @@ Description=Wait for GitHub to have a new version of Wais Ticket
 
 [Path]
 PathExists=$PWD/updates/update-requested
+PathExists=$PWD/updates/check-requested
 
 [Install]
 WantedBy=multi-user.target
 UNIT
+    cat > /etc/systemd/system/wais-ticket-update.timer <<UNIT
+[Unit]
+Description=Look for a new version of Wais Ticket every hour
+
+[Timer]
+OnCalendar=hourly
+RandomizedDelaySec=5min
+Unit=wais-ticket-update.service
+
+[Install]
+WantedBy=timers.target
+UNIT
     systemctl daemon-reload
-    systemctl enable --now wais-ticket-update.path
+    systemctl enable --now wais-ticket-update.path wais-ticket-update.timer
+    check
 
     local page
     page=$(repo remote get-url origin | sed -E 's#^(git@|ssh://git@|https://([^@/]*@)?)github\.com[:/]#https://github.com/#; s#(\.git)?/?$#/settings/hooks/new#')
@@ -170,15 +200,33 @@ The server is ready. Now tell GitHub:
 DONE
 }
 
-# The server runs this after a push to GitHub.
+# Runs when an update ends, however it ends.
+# shellcheck disable=SC2317
+finish_update() {
+    local result=$?
+    rm -f updates/updating
+    [[ $result -eq 0 ]] || report failed
+}
+
+# The server runs this every hour, and when GitHub or the app asks for an update.
 from_github() {
-    rm -rf updates/update-requested
+    mkdir -p updates
+
+    if [[ ! -e updates/update-requested ]]; then
+        rm -rf updates/check-requested
+        check
+        return
+    fi
+
+    rm -rf updates/update-requested updates/check-requested
     follows_github || { say 'Staying on the version chosen here'; return; }
-    trap '[[ $? -eq 0 ]] || report failed' EXIT
+    touch updates/updating
+    trap finish_update EXIT
     repo pull --ff-only
 
     if [[ -f .deployed && $(< .deployed) == "$(repo rev-parse HEAD)" ]]; then
         say 'Nothing new'
+        list_newer
     else
         ./deploy.sh
     fi
@@ -265,6 +313,12 @@ installed() {
     if [[ -d .git ]]; then
         repo rev-parse HEAD > .deployed
         version=$(repo rev-parse --short HEAD)
+        repo log -1 --format="$VERSION_FORMAT" > updates/version
+
+        # What it just installed is no longer new.
+        if [[ -f updates/available ]] && follows_github; then
+            list_newer
+        fi
     fi
 
     report "done" "$version" || true
