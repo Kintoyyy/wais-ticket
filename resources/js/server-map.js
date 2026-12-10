@@ -55,6 +55,8 @@ export function show(element, places) {
     element._map = map;
     L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
         maxZoom: 19,
+        // The site sends no referrer by default, and OpenStreetMap blocks tile requests without one. Only our address is sent, never the page.
+        referrerPolicy: 'strict-origin-when-cross-origin',
         attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
     }).addTo(map);
 
