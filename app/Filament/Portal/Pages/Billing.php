@@ -98,6 +98,7 @@ class Billing extends Page
             'paid' => $charges->filter(fn (Transaction $t) => ($account['unpaid'][$t->id] ?? 0) === 0)->sortByDesc('due_on')->take(12)->values(),
             'payees' => $this->payees($telco),
             'instructions' => $telco->billing_instructions,
+            'payments' => $telco->transactions->whereNull('voided_at')->where('type', TransactionType::Payment)->sortByDesc(fn (Transaction $t) => [$t->occurred_on, $t->id])->take(24)->values(),
             'submissions' => PaymentSubmission::where('telco_id', $telco->id)->with(['retainer.payee', 'project'])->latest()->limit(20)->get(),
         ];
     }

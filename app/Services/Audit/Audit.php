@@ -16,6 +16,7 @@ use App\Models\TicketRead;
 use App\Models\ToolConnection;
 use App\Models\User;
 use App\Services\Support\Settings;
+use App\Services\Support\ViewAs;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -80,12 +81,14 @@ class Audit
     {
         $user ??= Auth::user();
         $request = app()->runningInConsole() ? null : request();
+        // An admin viewing as someone: both names, so nobody is blamed for what the admin did.
+        $admin = $user && $user->is(Auth::user()) ? app(ViewAs::class)->admin() : null;
 
         self::$paused = true;
 
         try {
             AuditLog::create([
-                'user_id' => $user?->getKey(), 'user_name' => $user?->name,
+                'user_id' => $admin?->getKey() ?? $user?->getKey(), 'user_name' => $admin ? "{$admin->name}, viewing as {$user->name}" : $user?->name,
                 'action' => $action,
                 'subject_type' => $subject ? class_basename($subject) : null,
                 'subject_id' => $subject?->getKey(),

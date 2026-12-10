@@ -9,9 +9,11 @@ use App\Http\Controllers\InviteController;
 use App\Http\Controllers\LatestAlertController;
 use App\Http\Controllers\PagerAnswerController;
 use App\Http\Controllers\PaymentProofController;
+use App\Http\Controllers\ReceiptController;
 use App\Http\Controllers\ReportController;
 use App\Http\Controllers\StatementController;
 use App\Http\Controllers\SubmittedProofController;
+use App\Http\Controllers\ViewAsController;
 use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Support\Facades\Route;
 
@@ -36,6 +38,14 @@ Route::get('/payments/{transaction}/proof', PaymentProofController::class)
 Route::get('/bills/{transaction}', BillController::class)
     ->middleware('auth')
     ->name('bills.pdf');
+
+Route::post('/view-as/stop', ViewAsController::class)
+    ->middleware('auth')
+    ->name('view-as.stop');
+
+Route::get('/receipts/{transaction}', ReceiptController::class)
+    ->middleware('auth')
+    ->name('receipts.pdf');
 
 Route::get('/payments/sent/{submission}/proof', SubmittedProofController::class)
     ->middleware('auth')

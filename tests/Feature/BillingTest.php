@@ -108,7 +108,7 @@ it('covers the oldest charges first', function () {
     ($this->pay)(70000);
     [$november, $december] = Transaction::orderBy('id')->pluck('id')->all();
 
-    expect(Arr::except(($this->account)(), 'accounts'))->toBe(['balance' => 3000000, 'overdue' => 3000000, 'unpaid' => [$november => 0, $december => 3000000], 'status' => PaymentStatus::Overdue]);
+    expect(Arr::except(($this->account)(), ['accounts', 'applied']))->toBe(['balance' => 3000000, 'overdue' => 3000000, 'unpaid' => [$november => 0, $december => 3000000], 'status' => PaymentStatus::Overdue]);
 });
 
 it('says how a company stands', function (PaymentStatus $expected, string $today, array $payments) {
@@ -203,7 +203,7 @@ it('lets an admin set up a retainer and record a payment with proof', function (
     ($this->tab)()
         ->assertSee('They owe ₱50,000.00, ₱50,000.00 of it overdue')->assertSee('Monthly retainer: ₱50,000.00 owed, ₱50,000.00 overdue')
         ->callTableAction('payment', data: ['amount' => '20000.50', 'occurred_on' => '2026-12-08', 'method' => 'gcash', 'reference' => 'G-1', 'proof_path' => UploadedFile::fake()->create('proof.pdf', 10, 'application/pdf')])->assertHasNoTableActionErrors()
-        ->assertSee('They owe ₱29,999.50')->assertSee('₱29,999.50 left, was due Dec 5')->assertSee('Ref. G-1');
+        ->assertSee('They owe ₱29,999.50')->assertSee('Overdue')->assertSee('₱20,000.50 paid, ₱29,999.50 left')->assertSee('Ref. G-1');
 
     $payment = Transaction::where('type', TransactionType::Payment)->sole();
     expect($payment)->amount->toBe(2000050)->method->toBe(PaymentMethod::Gcash)->created_by_id->toBe($this->admin->id)->occurred_on->toDateString()->toBe('2026-12-08');

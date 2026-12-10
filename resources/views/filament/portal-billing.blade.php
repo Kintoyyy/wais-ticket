@@ -40,13 +40,13 @@
                         <div style="font-weight:600">Pay {{ $payee['name'] }}</div>
                         <div style="opacity:.7;font-size:.8125rem">For {{ implode(', ', $payee['for']) }}</div>
                         @if ($payee['ways'])
-                            <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(14rem,1fr));gap:.75rem;margin-top:.625rem">
+                            <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(17rem,1fr));gap:.75rem;margin-top:.625rem">
                                 @foreach ($payee['ways'] as $way)
                                     <div style="border:1px solid rgb(128 128 128 / .25);border-radius:.75rem;padding:.875rem;display:grid;gap:.5rem;justify-items:start">
                                         <div><div style="font-weight:600">{{ $way['name'] }}</div>@if ($way['account'])<div style="font-size:.875rem;overflow-wrap:anywhere">{{ $way['account'] }}</div>@endif</div>
                                         @if ($way['qr'])
                                             @php($qrUrl = \Illuminate\Support\Facades\Storage::disk(\App\Filament\Support\WaysToPay::DISK)->url($way['qr']))
-                                            <a href="{{ $qrUrl }}" target="_blank" title="Open the QR code"><img src="{{ $qrUrl }}" alt="{{ $way['name'] }} QR code" style="width:11rem;height:11rem;object-fit:contain;background:#fff;border-radius:.5rem"></a>
+                                            <a href="{{ $qrUrl }}" target="_blank" title="Open the QR code"><img src="{{ $qrUrl }}" alt="{{ $way['name'] }} QR code" style="width:100%;max-width:18rem;max-height:24rem;object-fit:contain;background:#fff;border-radius:.5rem"></a>
                                         @endif
                                     </div>
                                 @endforeach
@@ -59,6 +59,27 @@
                         @endif
                     </div>
                 @endforeach
+            </div>
+        </x-filament::section>
+    @endif
+
+    @if ($payments->isNotEmpty())
+        <x-filament::section heading="Payments received" description="Every payment we have confirmed, each with its receipt.">
+            <div style="overflow-x:auto">
+                <table style="width:100%;border-collapse:collapse;font-size:.875rem">
+                    <thead><tr style="text-align:left;opacity:.7"><th style="padding:.5rem">Receipt</th><th style="padding:.5rem">Paid</th><th style="padding:.5rem">How</th><th style="padding:.5rem;text-align:right">Amount</th><th></th></tr></thead>
+                    <tbody>
+                        @foreach ($payments as $payment)
+                            <tr style="border-top:1px solid rgb(128 128 128 / .2)">
+                                <td style="padding:.5rem;white-space:nowrap">{{ $payment->receiptNumber() }}</td>
+                                <td style="padding:.5rem;white-space:nowrap">{{ $payment->occurred_on->format('M j, Y') }}</td>
+                                <td style="padding:.5rem">{{ $payment->method?->getLabel() }}@if ($payment->reference)<div style="opacity:.6;font-size:.75rem">Ref. {{ $payment->reference }}</div>@endif</td>
+                                <td style="padding:.5rem;text-align:right;white-space:nowrap">{{ $pesos($payment->amount) }}</td>
+                                <td style="padding:.5rem;text-align:right"><x-filament::link :href="route('receipts.pdf', $payment)" target="_blank" icon="heroicon-m-document-arrow-down">Receipt</x-filament::link></td>
+                            </tr>
+                        @endforeach
+                    </tbody>
+                </table>
             </div>
         </x-filament::section>
     @endif

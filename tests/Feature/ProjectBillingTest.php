@@ -15,6 +15,7 @@ use App\Models\Transaction;
 use App\Models\User;
 use App\Notifications\BillNotice;
 use App\Notifications\DuesNotice;
+use App\Notifications\ReceiptNotice;
 use App\Notifications\StaffAlert;
 use App\Services\Billing\Bills;
 use App\Services\Billing\Ledger;
@@ -324,4 +325,52 @@ it('emails everything a company owes in one go, with the bills attached', functi
         return str_contains($mail->subject, '₱3,000.00, ₱1,000.00 overdue') && count($mail->rawAttachments) === 2
             && str_contains($mail->viewData['body'], 'was due Dec 1, 2026');
     });
+});
+
+it('shows on a bill each payment that went to it, and what else they owe', function () {
+    config(['support.billing.business_address' => "12 Osmeña Blvd\nCebu City", 'support.billing.business_tin' => '123-456-789-00000']);
+    $this->telco->update(['billing_address' => 'Mandaue City', 'tin' => '987-654-321-00000']);
+    $project = ($this->project)([['amount' => 1000, 'due_on' => '2026-12-01'], ['amount' => 2000, 'due_on' => '2027-01-15']]);
+    $first = $project->stages()->first();
+    $this->ledger->record($this->telco, TransactionType::Payment, ['amount' => 400, 'occurred_on' => '2026-12-03', 'method' => 'gcash', 'reference' => 'GC-77'], $this->admin);
+    $payment = ($this->pay)(100);
+
+    expect(collect(($this->account)()['applied'][$first->id])->map(fn ($part) => [$part['credit']->reference, $part['amount']])->all())->toBe([['GC-77', 40000], [null, 10000]]);
+
+    $html = view('reports.bill', app(Bills::class)->billData($first))->render();
+    expect($html)->toContain('12 Osmeña Blvd')->toContain('TIN 123-456-789-00000')->toContain('Mandaue City')->toContain('TIN 987-654-321-00000')
+        ->toContain('Ref. GC-77')->toContain($payment->receiptNumber())
+        ->toContain('-₱400.00')->toContain('-₱100.00')->toContain('₱500.00')
+        ->toContain('Your other unpaid bills')->toContain('Total you owe, this bill included')->toContain('₱2,500.00');
+});
+
+it('emails a receipt when we confirm a payment, unless told not to', function () {
+    ($this->project)([['amount' => 1000, 'due_on' => '2026-12-01']]);
+    $payment = ($this->pay)(1000);
+
+    Notification::assertSentTo($this->manager, ReceiptNotice::class, function (ReceiptNotice $notice) use ($payment) {
+        $mail = $notice->toMail($this->manager);
+
+        return str_contains($mail->subject, "Acknowledgement Receipt {$payment->receiptNumber()}: ₱1,000.00 received")
+            && str_contains($mail->viewData['body'], 'Your account is fully paid.') && count($mail->rawAttachments) === 1;
+    });
+    Notification::assertSentTo(new AnonymousNotifiable, ReceiptNotice::class, fn ($n, $c, $notifiable) => $notifiable->routes['mail'] === 'accounting@bits.test');
+    expect($payment->fresh()->receipt_sent_at)->not->toBeNull();
+
+    $quiet = $this->ledger->record($this->telco, TransactionType::Payment, ['amount' => 50, 'occurred_on' => '2026-12-08', 'method' => 'cash', 'email_receipt' => false], $this->admin);
+    Notification::assertSentTimes(ReceiptNotice::class, 2);
+    expect($quiet->fresh()->receipt_sent_at)->toBeNull();
+});
+
+it('writes the receipt with the amount in words and the bills it paid', function () {
+    $project = ($this->project)([['amount' => 1000, 'due_on' => '2026-12-01'], ['amount' => 2000, 'due_on' => '2027-01-15']]);
+    $payment = ($this->pay)(1500);
+
+    $html = view('reports.receipt', app(Bills::class)->receiptData($payment))->render();
+    expect(Ledger::inWords(10000000))->toBe('One Hundred Thousand Pesos Only')->and(Ledger::inWords(150050))->toBe('One Thousand Five Hundred Pesos and 50/100')
+        ->and($html)->toContain('ACKNOWLEDGEMENT RECEIPT')->toContain('One Thousand Five Hundred Pesos Only')
+        ->toContain($project->stages()->first()->billNumber())->toContain('Paid in full')->toContain('You still owe in all')->toContain('₱1,500.00');
+
+    $this->actingAs($this->manager)->get(route('receipts.pdf', $payment))->assertOk()->assertHeader('content-type', 'application/pdf');
+    $this->actingAs(User::factory()->forTelco(Telco::factory()->create(['show_billing' => true]), Role::TelcoManager)->create())->get(route('receipts.pdf', $payment))->assertNotFound();
 });

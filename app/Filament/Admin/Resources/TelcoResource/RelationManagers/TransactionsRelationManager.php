@@ -13,12 +13,14 @@ use App\Models\Telco;
 use App\Models\Transaction;
 use App\Services\Billing\Bills;
 use App\Services\Billing\Ledger;
+use Carbon\CarbonInterface;
 use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
 use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\FileUpload;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
+use Filament\Forms\Components\Toggle;
 use Filament\Notifications\Notification;
 use Filament\Resources\RelationManagers\RelationManager;
 use Filament\Tables\Columns\TextColumn;
@@ -55,29 +57,48 @@ class TransactionsRelationManager extends RelationManager
             ->modelLabel('entry')
             ->stackedOnMobile()
             ->modifyQueryUsing(fn (Builder $query) => $query->with(['createdBy', 'voidedBy', 'retainer.payee', 'project']))
-            ->defaultSort(fn (Builder $query) => $query->orderByDesc('occurred_on')->orderByDesc('id'))
+            // A statement, oldest first: bills by when they are due, payments by when they came in.
+            ->defaultSort(fn (Builder $query) => $query->orderByRaw('case when type = ? then due_on else occurred_on end', [TransactionType::Charge->value])
+                ->orderByRaw('case when type = ? then 0 else 1 end', [TransactionType::Charge->value])->orderBy('id'))
             ->heading(fn () => $this->balanceLine())
             ->description(fn () => $this->accountsLine())
             ->emptyStateHeading('No payments yet')->emptyStateDescription('Record a payment, add a project, or set up a retainer to add charges automatically.')
             ->columns([
-                TextColumn::make('occurred_on')->label('Date')->date('M j, Y')->sortable(),
-                TextColumn::make('type')->badge()
-                    ->formatStateUsing(fn (Transaction $record) => $record->voided_at ? "{$record->type->getLabel()}, cancelled" : $record->type->getLabel())
-                    ->color(fn (Transaction $record) => $record->voided_at ? 'gray' : $record->type->getColor()),
-                TextColumn::make('amount')->alignEnd()->formatStateUsing(fn (Transaction $record) => Ledger::pesos($record->signedAmount()))
-                    ->extraAttributes(fn (Transaction $record) => $record->voided_at ? ['style' => 'text-decoration:line-through;opacity:.6'] : [])
-                    ->description(fn (Transaction $record) => $this->stateOf($record)),
-                TextColumn::make('details')->wrap()->searchable(['reference', 'note'])->placeholder('')
+                TextColumn::make('date')->label('Date')
+                    ->state(fn (Transaction $record) => ($record->type === TransactionType::Charge ? $record->due_on : $record->occurred_on)->format('M j, Y'))
+                    ->description(fn (Transaction $record) => $record->type === TransactionType::Charge ? 'Due · billed '.$record->occurred_on->format('M j') : $record->type->getLabel()),
+                TextColumn::make('item')->label('What for')->wrap()->searchable(['reference', 'note'])
                     ->state(fn (Transaction $record) => collect([
+                        $record->type === TransactionType::Charge ? $record->billNumber() : null,
                         $record->project?->title ?? $record->retainer?->name(),
                         $record->retainer_id && $record->note === $record->retainer?->name() ? null : $record->note,
-                        $record->period(), $record->method?->getLabel(), $record->reference ? "Ref. {$record->reference}" : null,
-                    ])->filter()->implode(' · '))
+                        $record->period(),
+                    ])->filter()->implode(' · ') ?: $record->type->getLabel())
                     ->description(fn (Transaction $record) => $record->voided_at
                         ? "Cancelled by {$record->voidedBy?->name}: {$record->void_reason}"
-                        : 'Recorded '.($record->createdBy ? "by {$record->createdBy->name}" : 'automatically')),
+                        : collect([$record->method?->getLabel(), $record->reference ? "Ref. {$record->reference}" : null, 'recorded '.($record->createdBy ? "by {$record->createdBy->name}" : 'automatically')])->filter()->implode(' · ')),
+                TextColumn::make('charged')->label('Charged')->alignEnd()->placeholder('')
+                    ->state(fn (Transaction $record) => $record->type->addsToBalance() ? Ledger::pesos($record->amount) : null)
+                    ->extraAttributes(fn (Transaction $record) => $record->voided_at ? ['style' => 'text-decoration:line-through;opacity:.6'] : []),
+                TextColumn::make('paid')->label('Paid')->alignEnd()->placeholder('')->color('success')
+                    ->state(fn (Transaction $record) => $record->type->addsToBalance() ? null : Ledger::pesos($record->amount))
+                    ->extraAttributes(fn (Transaction $record) => $record->voided_at ? ['style' => 'text-decoration:line-through;opacity:.6'] : []),
+                TextColumn::make('status')->badge()
+                    ->state(fn (Transaction $record) => $this->statusOf($record)[0])
+                    ->color(fn (Transaction $record) => $this->statusOf($record)[1])
+                    ->description(fn (Transaction $record) => $this->statusOf($record)[2]),
             ])
             ->filters([
+                SelectFilter::make('for')->label('For')->options(fn () => Ledger::accountChoices($this->getOwnerRecord(), withOther: false))
+                    ->query(function (Builder $query, array $data): Builder {
+                        [$kind, $id] = array_pad(explode(':', (string) ($data['value'] ?? ''), 2), 2, null);
+
+                        return match ($kind) {
+                            'retainer' => $query->where('retainer_id', (int) $id),
+                            'project' => $query->where('project_id', (int) $id),
+                            default => $query,
+                        };
+                    }),
                 SelectFilter::make('type')->options(TransactionType::class),
                 TernaryFilter::make('voided')->label('Cancelled entries')->placeholder('Show')->trueLabel('Only cancelled')->falseLabel('Hide')
                     ->queries(true: fn (Builder $q) => $q->whereNotNull('voided_at'), false: fn (Builder $q) => $q->whereNull('voided_at')),
@@ -113,39 +134,50 @@ class TransactionsRelationManager extends RelationManager
                 ]),
             ])
             ->recordActions([
+                Action::make('receipt')->icon('heroicon-m-receipt-percent')->color('gray')
+                    ->visible(fn (Transaction $record) => $record->type === TransactionType::Payment && ! $record->voided_at)
+                    ->url(fn (Transaction $record) => route('receipts.pdf', $record), shouldOpenInNewTab: true),
                 Action::make('bill')->icon('heroicon-m-document-text')->color('gray')
                     ->visible(fn (Transaction $record) => $record->type === TransactionType::Charge && ! $record->voided_at)
                     ->url(fn (Transaction $record) => route('bills.pdf', $record), shouldOpenInNewTab: true),
-                Action::make('emailBill')->label(fn (Transaction $record) => $record->billed_at ? 'Email again' : 'Email bill')->icon('heroicon-m-envelope')->color('gray')
-                    ->visible(fn (Transaction $record) => $this->getOwnerRecord()->show_billing && $record->type === TransactionType::Charge && ! $record->voided_at && ($this->account()['unpaid'][$record->id] ?? 0) > 0)
-                    ->requiresConfirmation()->modalHeading('Email this bill?')
-                    ->modalDescription(fn (Transaction $record) => 'It goes to '.(app(Bills::class)->recipients($this->getOwnerRecord())->map(fn ($r) => is_string($r) ? $r : $r->email)->implode(', ') ?: 'nobody yet: they have no manager with a confirmed email, and no billing email').', with the PDF.')
-                    ->action(function (Transaction $record): void {
-                        app(Bills::class)->send($record, isReminder: $record->billed_at !== null && $record->due_on->lt(Ledger::today()))
-                            ? $this->done('Bill sent')
-                            : Notification::make()->warning()->title('Nobody to send it to')->body('Add a billing email on the company, or invite a manager.')->send();
-                    }),
                 Action::make('proof')->icon('heroicon-m-photo')->color('gray')->visible(fn (Transaction $record) => $record->proof_path !== null)
                     ->url(fn (Transaction $record) => route('payments.proof', $record), shouldOpenInNewTab: true)
                     ->extraAttributes(fn (Transaction $record) => ['data-preview' => str_ends_with(strtolower((string) $record->proof_path), '.pdf') ? 'pdf' : 'image', 'data-name' => 'Payment proof']),
-                Action::make('void')->label('Cancel')->icon('heroicon-m-x-mark')->color('danger')
-                    ->visible(fn (Transaction $record) => auth()->user()->can('update', $record))
-                    ->modalHeading('Cancel this entry')->modalDescription('It stays in the list but no longer counts. This cannot be undone.')
-                    ->modalSubmitActionLabel('Cancel entry')->modalCancelActionLabel('Keep it')
-                    ->schema([TextInput::make('reason')->hintActions(Improve::actions())->label('Why?')->required()->maxLength(255)])
-                    ->action(function (array $data, Transaction $record): void {
-                        app(Ledger::class)->void($record, $data['reason'], auth()->user());
-                        $this->done('Entry cancelled');
-                    }),
-                Action::make('delete')->iconButton()->icon('heroicon-m-trash')->color('danger')->tooltip('Delete for good')
-                    ->visible(fn () => auth()->user()->can('create', Transaction::class))
-                    ->requiresConfirmation()->modalHeading('Delete this entry for good?')
-                    ->modalDescription('It disappears from the list, the balance and every statement, with any proof sent for it. For entries made by mistake or while testing. Cancel it instead to keep a record.')
-                    ->modalSubmitActionLabel('Delete')
-                    ->action(function (Transaction $record): void {
-                        app(Ledger::class)->deleteEntry($record, auth()->user());
-                        $this->done('Entry deleted');
-                    }),
+                ActionGroup::make([
+                    Action::make('emailReceipt')->label(fn (Transaction $record) => $record->receipt_sent_at ? 'Email receipt again' : 'Email receipt')->icon('heroicon-m-envelope')->color('gray')
+                        ->visible(fn (Transaction $record) => $this->getOwnerRecord()->show_billing && $record->type === TransactionType::Payment && ! $record->voided_at)
+                        ->requiresConfirmation()->modalHeading('Email this receipt?')
+                        ->modalDescription(fn () => 'It goes to '.(app(Bills::class)->recipients($this->getOwnerRecord())->map(fn ($r) => is_string($r) ? $r : $r->email)->implode(', ') ?: 'nobody yet').', with the PDF.')
+                        ->action(fn (Transaction $record, Action $action) => app(Bills::class)->sendReceipt($record) ? $action->success() : $action->failure())
+                        ->successNotificationTitle('Receipt sent')->failureNotificationTitle('Nobody to send it to'),
+                    Action::make('emailBill')->label(fn (Transaction $record) => $record->billed_at ? 'Email again' : 'Email bill')->icon('heroicon-m-envelope')->color('gray')
+                        ->visible(fn (Transaction $record) => $this->getOwnerRecord()->show_billing && $record->type === TransactionType::Charge && ! $record->voided_at && ($this->account()['unpaid'][$record->id] ?? 0) > 0)
+                        ->requiresConfirmation()->modalHeading('Email this bill?')
+                        ->modalDescription(fn (Transaction $record) => 'It goes to '.(app(Bills::class)->recipients($this->getOwnerRecord())->map(fn ($r) => is_string($r) ? $r : $r->email)->implode(', ') ?: 'nobody yet: they have no manager with a confirmed email, and no billing email').', with the PDF.')
+                        ->action(function (Transaction $record): void {
+                            app(Bills::class)->send($record, isReminder: $record->billed_at !== null && $record->due_on->lt(Ledger::today()))
+                                ? $this->done('Bill sent')
+                                : Notification::make()->warning()->title('Nobody to send it to')->body('Add a billing email on the company, or invite a manager.')->send();
+                        }),
+                    Action::make('void')->label('Cancel')->icon('heroicon-m-x-mark')->color('danger')
+                        ->visible(fn (Transaction $record) => auth()->user()->can('update', $record))
+                        ->modalHeading('Cancel this entry')->modalDescription('It stays in the list but no longer counts. This cannot be undone.')
+                        ->modalSubmitActionLabel('Cancel entry')->modalCancelActionLabel('Keep it')
+                        ->schema([TextInput::make('reason')->hintActions(Improve::actions())->label('Why?')->required()->maxLength(255)])
+                        ->action(function (array $data, Transaction $record): void {
+                            app(Ledger::class)->void($record, $data['reason'], auth()->user());
+                            $this->done('Entry cancelled');
+                        }),
+                    Action::make('delete')->label('Delete for good')->icon('heroicon-m-trash')->color('danger')
+                        ->visible(fn () => auth()->user()->can('create', Transaction::class))
+                        ->requiresConfirmation()->modalHeading('Delete this entry for good?')
+                        ->modalDescription('It disappears from the list, the balance and every statement, with any proof sent for it. For entries made by mistake or while testing. Cancel it instead to keep a record.')
+                        ->modalSubmitActionLabel('Delete')
+                        ->action(function (Transaction $record): void {
+                            app(Ledger::class)->deleteEntry($record, auth()->user());
+                            $this->done('Entry deleted');
+                        }),
+                ]),
             ]);
     }
 
@@ -171,6 +203,9 @@ class TransactionsRelationManager extends RelationManager
                     ->acceptedFileTypes(['image/png', 'image/jpeg', 'image/webp', 'application/pdf'])->maxSize(10240)
                     ->automaticallyResizeImagesMode('contain')->automaticallyResizeImagesToWidth('1600')->automaticallyResizeImagesToHeight('1600')->imageResizeUpscale(false),
                 TextInput::make('note')->hintActions(Improve::actions())->label($isCharge ? 'What for?' : 'Note')->maxLength(255)->required(! $isPayment),
+                Toggle::make('email_receipt')->label('Email them a receipt')->default(fn () => (bool) config('support.billing.email_receipts'))
+                    ->visible(fn () => $isPayment && $this->getOwnerRecord()->show_billing)
+                    ->helperText(fn () => 'To '.(app(Bills::class)->recipients($this->getOwnerRecord())->map(fn ($r) => is_string($r) ? $r : $r->email)->implode(', ') ?: 'nobody yet: no manager with a confirmed email, and no billing email').'.'),
             ])
             ->action(fn (array $data, Action $action) => $this->attempt($action, 'Saved', fn () => app(Ledger::class)->record($this->getOwnerRecord(), $type, $data, auth()->user())));
     }
@@ -222,18 +257,50 @@ class TransactionsRelationManager extends RelationManager
         };
     }
 
-    private function stateOf(Transaction $record): ?string
+    /**
+     * Where an entry stands, in a word, a colour and a line of detail.
+     *
+     * @return array{string, string, ?string}
+     */
+    private function statusOf(Transaction $record): array
     {
-        $left = $this->account()['unpaid'][$record->id] ?? null;
+        if ($record->voided_at) {
+            return ['Cancelled', 'gray', null];
+        }
+
+        $account = $this->account();
+
+        if ($record->type !== TransactionType::Charge) {
+            if ($record->type === TransactionType::Refund) {
+                return ['Refunded', 'gray', null];
+            }
+
+            // Which bills it paid.
+            $bills = collect($account['applied'])->map(fn (array $credits) => collect($credits)->first(fn (array $c) => $c['credit']->is($record)))
+                ->filter()->map(fn (array $c, int $chargeId) => sprintf('B-%06d', $chargeId).' '.Ledger::pesos($c['amount']));
+            $spent = collect($account['applied'])->flatten(1)->filter(fn (array $c) => $c['credit']->is($record))->sum('amount');
+
+            return match (true) {
+                $bills->isEmpty() => ['Not applied yet', 'warning', 'Counts against the next bill'],
+                $spent < $record->amount => ['Applied', 'success', 'To '.$bills->implode(', ').'; '.Ledger::pesos($record->amount - $spent).' paid ahead'],
+                default => ['Applied', 'success', 'To '.$bills->implode(', ')],
+            };
+        }
+
+        $left = $account['unpaid'][$record->id] ?? 0;
+        $today = Ledger::today();
+        $paidPart = $left < $record->amount ? Ledger::pesos($record->amount - $left).' paid, ' : '';
 
         return match (true) {
-            $left === null => null,
-            $left === 0 => 'Paid',
-            default => ($left < $record->amount ? Ledger::pesos($left).' left, ' : '').($record->due_on->lt(Ledger::today()) ? 'was due ' : 'due ').$record->due_on->format('M j'),
+            $left === 0 => ['Paid', 'success', null],
+            $record->due_on->lt($today) => ['Overdue', 'danger', $paidPart.Ledger::pesos($left).' left'],
+            $left < $record->amount => ['Partly paid', 'warning', $paidPart.Ledger::pesos($left).' left'],
+            $record->due_on->lte($today->addDays(7)) => ['Due soon', 'warning', $record->due_on->diffForHumans($today, ['syntax' => CarbonInterface::DIFF_RELATIVE_TO_NOW])],
+            default => ['Not due yet', 'gray', null],
         };
     }
 
-    /** @return array{balance: int, overdue: int, status: PaymentStatus, unpaid: array<int, int>} */
+    /** @return array{balance: int, overdue: int, status: PaymentStatus, unpaid: array<int, int>, applied: array<int, list<array{credit: Transaction, amount: int}>>, accounts: array<string, array{balance: int, overdue: int}>} */
     private function account(): array
     {
         return $this->account ??= app(Ledger::class)->account(Telco::with('transactions')->findOrFail($this->getOwnerRecord()->getKey()));

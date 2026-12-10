@@ -9,6 +9,7 @@ use App\Models\Transaction;
 use App\Models\User;
 use App\Notifications\BillNotice;
 use App\Notifications\DuesNotice;
+use App\Notifications\ReceiptNotice;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Barryvdh\DomPDF\PDF as Document;
 use Illuminate\Support\Collection;
@@ -24,18 +25,68 @@ class Bills
 
     public function pdf(Transaction $bill): Document
     {
+        return Pdf::loadView('reports.bill', $this->billData($bill))->setPaper('a4');
+    }
+
+    /**
+     * What the bill shows.
+     *
+     * @return array<string, mixed>
+     */
+    public function billData(Transaction $bill): array
+    {
         abort_unless($bill->type === TransactionType::Charge && ! $bill->voided_at, 404);
-        $telco = Telco::withoutGlobalScopes()->with('transactions')->findOrFail($bill->telco_id);
-        $unpaid = $this->ledger->account($telco)['unpaid'];
+        $telco = Telco::withoutGlobalScopes()->with('transactions.project', 'transactions.retainer')->findOrFail($bill->telco_id);
+        $account = $this->ledger->account($telco);
+        $unpaid = $account['unpaid'];
         $payee = $bill->project?->payee ?? $bill->retainer?->payee;
 
-        return Pdf::loadView('reports.bill', [
-            'ways' => Ledger::waysToPay($payee), 'instructions' => $telco->billing_instructions,
+        return [
+            'ways' => Ledger::waysToPay($payee), 'instructions' => $telco->billing_instructions, 'from' => Ledger::issuer($payee),
+            'applied' => $account['applied'][$bill->id] ?? [], 'balance' => max(0, $account['balance']),
+            // Everything else they still owe, so the bill shows the whole picture.
+            'others' => $telco->transactions->whereNull('voided_at')->where('type', TransactionType::Charge)
+                ->filter(fn (Transaction $t) => ! $t->is($bill) && ($unpaid[$t->id] ?? 0) > 0)->sortBy([['due_on', 'asc'], ['id', 'asc']])->values(),
             'bill' => $bill, 'telco' => $telco, 'left' => $unpaid[$bill->id] ?? 0, 'unpaid' => $unpaid, 'today' => Ledger::today(),
             'issued' => $bill->billed_at ? Ledger::today()->setTimestamp($bill->billed_at->timestamp) : Ledger::today(),
             'stages' => $bill->project_id ? $bill->project->stages()->get() : null,
             'payee' => Ledger::payeeName($payee), 'details' => Ledger::payeeDetails($payee),
-        ])->setPaper('a4');
+        ];
+    }
+
+    /** The receipt for a payment we have confirmed. */
+    public function receipt(Transaction $payment): Document
+    {
+        return Pdf::loadView('reports.receipt', $this->receiptData($payment))->setPaper('a4');
+    }
+
+    /**
+     * What the receipt shows.
+     *
+     * @return array<string, mixed>
+     */
+    public function receiptData(Transaction $payment): array
+    {
+        abort_unless($payment->type === TransactionType::Payment && ! $payment->voided_at, 404);
+        $telco = Telco::withoutGlobalScopes()->with('transactions.project.payee', 'transactions.retainer.payee')->findOrFail($payment->telco_id);
+        $account = $this->ledger->account($telco);
+        $charges = $telco->transactions->keyBy('id');
+
+        // The bills it paid, and what each still owes now.
+        $lines = collect($account['applied'])->map(fn (array $parts, int $chargeId) => collect($parts)->first(fn (array $part) => $part['credit']->is($payment))
+            ? ['bill' => $charges[$chargeId], 'amount' => collect($parts)->filter(fn (array $part) => $part['credit']->is($payment))->sum('amount'), 'left' => $account['unpaid'][$chargeId] ?? 0]
+            : null)->filter()->values();
+        $payee = $payment->project?->payee ?? $payment->retainer?->payee ?? $lines->first()['bill']?->project?->payee ?? $lines->first()['bill']?->retainer?->payee;
+
+        return [
+            'payment' => $payment, 'telco' => $telco, 'lines' => $lines, 'ahead' => $payment->amount - $lines->sum('amount'),
+            'balance' => max(0, $account['balance']), 'from' => Ledger::issuer($payee), 'title' => config('support.billing.receipt_title') ?: 'Acknowledgement Receipt',
+        ];
+    }
+
+    public static function receiptFileName(Transaction $payment): string
+    {
+        return str("{$payment->receiptNumber()} {$payment->telco->code}")->slug().'.pdf';
     }
 
     public static function fileName(Transaction $bill): string
@@ -67,6 +118,23 @@ class Bills
         Notification::send($recipients->filter(fn ($r) => $r instanceof User), $notice);
         $recipients->filter(fn ($r) => is_string($r))->each(fn (string $address) => Notification::route('mail', $address)->notify($notice));
         $bill->update($isReminder ? ['company_reminded_on' => Ledger::today()] : ['billed_at' => now()]);
+
+        return true;
+    }
+
+    /** Emails the receipt for a payment to the company. Says whether it went to anyone. */
+    public function sendReceipt(Transaction $payment): bool
+    {
+        $recipients = $this->recipients($payment->telco);
+
+        if ($payment->type !== TransactionType::Payment || $payment->voided_at || $recipients->isEmpty() || ! $payment->telco->show_billing) {
+            return false;
+        }
+
+        $notice = new ReceiptNotice($payment);
+        Notification::send($recipients->filter(fn ($r) => $r instanceof User), $notice);
+        $recipients->filter(fn ($r) => is_string($r))->each(fn (string $address) => Notification::route('mail', $address)->notify($notice));
+        $payment->update(['receipt_sent_at' => now()]);
 
         return true;
     }

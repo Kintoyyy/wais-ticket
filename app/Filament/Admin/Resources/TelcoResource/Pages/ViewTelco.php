@@ -2,13 +2,16 @@
 
 namespace App\Filament\Admin\Resources\TelcoResource\Pages;
 
+use App\Enums\Role;
 use App\Filament\Admin\Resources\TelcoResource;
 use App\Jobs\SyncLibreNmsDevices;
 use App\Models\Telco;
 use App\Models\ToolConnection;
+use App\Models\User;
 use App\Services\Companies\CompanyArchive;
 use App\Services\LibreNms\LibreNmsClient;
 use App\Services\LibreNms\LibreNmsException;
+use App\Services\Support\ViewAs;
 use App\Services\Tools\OxidizedClient;
 use App\Services\Tools\ProxmoxClient;
 use App\Services\Tools\ToolClient;
@@ -16,11 +19,13 @@ use App\Services\Tools\ToolException;
 use BackedEnum;
 use Filament\Actions\Action;
 use Filament\Actions\EditAction;
+use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\ViewRecord;
 use Illuminate\Contracts\Support\Htmlable;
+use Illuminate\Support\Collection;
 
 class ViewTelco extends ViewRecord
 {
@@ -47,9 +52,29 @@ class ViewTelco extends ViewRecord
         return $this->getRecord()->name;
     }
 
+    /**
+     * Who an admin can view the portal as: the company's people who can sign in, managers first.
+     *
+     * @return Collection<int, User>
+     */
+    private function portalPeople(Telco $telco): Collection
+    {
+        return User::where('telco_id', $telco->id)->where('is_active', true)->orderByRaw('role = ? desc', [Role::TelcoManager->value])->orderBy('name')->get()
+            ->filter(fn (User $u) => app(ViewAs::class)->canView(auth()->user(), $u))->values();
+    }
+
     protected function getHeaderActions(): array
     {
         return [
+            Action::make('viewAs')->label('View as')->icon('heroicon-m-eye')->color('gray')
+                ->visible(fn (Telco $record) => auth()->user()->isAdmin() && $this->portalPeople($record)->isNotEmpty())
+                ->modalHeading('See the portal as one of them')
+                ->modalDescription('You see exactly what they see. Anything you do is done as them, and logged under your name. Use "Back to my account" at the top to return.')
+                ->modalSubmitActionLabel('View as them')
+                ->schema([Select::make('person')->label('Who')->required()
+                    ->options(fn (Telco $record) => $this->portalPeople($record)->mapWithKeys(fn (User $u) => [$u->id => "{$u->name} ({$u->role->getLabel()})"])->all())
+                    ->default(fn (Telco $record) => $this->portalPeople($record)->first()?->id)])
+                ->action(fn (array $data, Telco $record) => $this->redirect(app(ViewAs::class)->start(auth()->user(), $this->portalPeople($record)->firstWhere('id', (int) $data['person'])))),
             Action::make('librenms')->label('LibreNMS')->icon('heroicon-m-signal')->color('gray')
                 ->visible(fn () => auth()->user()->isAdmin())
                 ->modalDescription('Use a token from a LibreNMS user who can view every device but change nothing.')

@@ -64,7 +64,7 @@ class Ledger
 
         [$retainerId, $projectId] = $this->accountIds($telco, $data['for'] ?? null);
 
-        return DB::transaction(function () use ($telco, $type, $data, $amount, $actor, $retainerId, $projectId): Transaction {
+        $entry = DB::transaction(function () use ($telco, $type, $data, $amount, $actor, $retainerId, $projectId): Transaction {
             // One at a time per company, so a double click can't record a payment twice.
             Telco::whereKey($telco->id)->lockForUpdate()->first();
 
@@ -79,6 +79,13 @@ class Ledger
                 'type' => $type, 'amount' => $amount, 'created_by_id' => $actor->id,
             ]);
         });
+
+        // A confirmed payment gets its receipt, unless whoever recorded it said not to.
+        if ($type === TransactionType::Payment && ($data['email_receipt'] ?? config('support.billing.email_receipts'))) {
+            app(Bills::class)->sendReceipt($entry->setRelation('telco', $telco));
+        }
+
+        return $entry;
     }
 
     public function void(Transaction $transaction, string $reason, User $actor): void
@@ -251,42 +258,60 @@ class Ledger
      * What a company owes, for each retainer and project and in total. A payment for a retainer or project
      * covers its oldest charges first. One for nothing in particular covers the oldest charges anywhere.
      *
-     * @return array{balance: int, overdue: int, status: PaymentStatus, unpaid: array<int, int>, accounts: array<string, array{balance: int, overdue: int}>}
-     *                                                                                                                                                       In centavos; unpaid is what is left of each charge, by ID. Accounts are keyed "retainer:1", "project:2" and "other".
+     * @return array{balance: int, overdue: int, status: PaymentStatus, unpaid: array<int, int>, applied: array<int, list<array{credit: Transaction, amount: int}>>, accounts: array<string, array{balance: int, overdue: int}>}
+     *
+     * In centavos. Unpaid is what is left of each charge, and applied the payments and discounts that went to it, both by charge ID.
+     * Accounts are keyed "retainer:1", "project:2" and "other".
      */
     public function account(Telco $telco): array
     {
         $entries = $telco->transactions->whereNull('voided_at');
         $charges = $entries->where('type', TransactionType::Charge)->sortBy([['due_on', 'asc'], ['id', 'asc']]);
-        $credit = fn (Collection $entries) => -$entries->reject(fn (Transaction $t) => $t->type === TransactionType::Charge)->sum(fn (Transaction $t) => $t->signedAmount());
         $unpaid = $charges->mapWithKeys(fn (Transaction $t) => [$t->id => $t->amount])->all();
+        $applied = [];
         $accounts = [];
+
+        // Spends payments and discounts, earliest first, on the oldest unpaid charges. Says what is left over.
+        $spend = function (Collection $own, Collection $charges) use (&$unpaid, &$applied): int {
+            $credits = $own->whereIn('type', [TransactionType::Payment, TransactionType::Discount])->sortBy([['occurred_on', 'asc'], ['id', 'asc']])
+                ->map(fn (Transaction $t) => [$t, $t->amount])->values()->all();
+            // A refund gives back what came in last.
+            $refunds = $own->where('type', TransactionType::Refund)->sum('amount');
+
+            for ($i = count($credits) - 1; $i >= 0 && $refunds > 0; $i--) {
+                $taken = min($refunds, $credits[$i][1]);
+                $credits[$i][1] -= $taken;
+                $refunds -= $taken;
+            }
+
+            foreach ($charges as $charge) {
+                foreach ($credits as $i => [$credit, $left]) {
+                    if ($unpaid[$charge->id] === 0) {
+                        break;
+                    }
+
+                    $covered = min($left, $unpaid[$charge->id]);
+
+                    if ($covered > 0) {
+                        $unpaid[$charge->id] -= $covered;
+                        $credits[$i][1] -= $covered;
+                        $applied[$charge->id][] = ['credit' => $credit, 'amount' => $covered];
+                    }
+                }
+            }
+
+            return array_sum(array_column($credits, 1)) - $refunds;
+        };
 
         // Each retainer's and project's own payments first.
         foreach ($entries->groupBy(fn (Transaction $t) => $t->account() ?? 'other') as $key => $own) {
-            if ($key === 'other') {
-                continue;
+            if ($key !== 'other') {
+                $accounts[$key] = ['advance' => $spend($own, $charges->filter(fn (Transaction $t) => $t->account() === $key))];
             }
-
-            $left = $credit($own);
-
-            foreach ($charges->filter(fn (Transaction $t) => $t->account() === $key) as $charge) {
-                $covered = max(0, min($left, $unpaid[$charge->id]));
-                $unpaid[$charge->id] -= $covered;
-                $left -= $covered;
-            }
-
-            $accounts[$key] = ['advance' => $left];
         }
 
         // Then the rest, oldest due first, wherever it is owed.
-        $left = $credit($entries->filter(fn (Transaction $t) => $t->account() === null));
-
-        foreach ($charges as $charge) {
-            $covered = max(0, min($left, $unpaid[$charge->id]));
-            $unpaid[$charge->id] -= $covered;
-            $left -= $covered;
-        }
+        $spend($entries->filter(fn (Transaction $t) => $t->account() === null), $charges);
 
         $today = self::today();
         $overdueOf = fn (Collection $charges) => $charges->sum(fn (Transaction $t) => $t->due_on->lt($today) ? $unpaid[$t->id] : 0);
@@ -301,7 +326,7 @@ class Ledger
         $accounts = array_map(fn (array $a) => ['balance' => $a['balance'] ?? -max(0, $a['advance'] ?? 0), 'overdue' => $a['overdue'] ?? 0], $accounts);
         $accounts['other'] = ['balance' => $balance - collect($accounts)->except('other')->sum('balance'), 'overdue' => $accounts['other']['overdue'] ?? 0];
 
-        return ['balance' => $balance, 'overdue' => $overdue, 'unpaid' => $unpaid, 'accounts' => $accounts, 'status' => match (true) {
+        return ['balance' => $balance, 'overdue' => $overdue, 'unpaid' => $unpaid, 'applied' => $applied, 'accounts' => $accounts, 'status' => match (true) {
             $entries->isEmpty() => PaymentStatus::Nothing,
             $balance <= 0 => PaymentStatus::Paid,
             $overdue > 0 => PaymentStatus::Overdue,
@@ -532,6 +557,34 @@ class Ledger
             ...$telco->retainers()->with('payee')->orderBy('id')->get()->mapWithKeys(fn (Retainer $r) => ["retainer:{$r->id}" => $r->name()])->all(),
             ...$telco->projects()->whereNull('cancelled_at')->orderByDesc('agreed_on')->get()->mapWithKeys(fn (Project $p) => ["project:{$p->id}" => $p->title])->all(),
         ];
+    }
+
+    /**
+     * Who a bill or receipt is from, for the top of it.
+     *
+     * @return array{name: string, lines: list<string>}
+     */
+    public static function issuer(?User $payee): array
+    {
+        if ($payee) {
+            return ['name' => $payee->name, 'lines' => array_values(array_filter([
+                $payee->job_title ? "{$payee->job_title}, ".config('app.name') : config('app.name'), $payee->email, $payee->phone,
+            ]))];
+        }
+
+        return ['name' => config('app.name'), 'lines' => array_values(array_filter([
+            config('support.billing.business_address'),
+            filled(config('support.billing.business_tin')) ? 'TIN '.config('support.billing.business_tin') : null,
+        ]))];
+    }
+
+    /** An amount as written on a receipt: "One Hundred Thousand Pesos Only", or "... Pesos and 50/100". */
+    public static function inWords(int $centavos): string
+    {
+        $words = ucwords(str_replace('-', ' ', (string) (new \NumberFormatter('en', \NumberFormatter::SPELLOUT))->format(intdiv($centavos, 100))));
+        $cents = $centavos % 100;
+
+        return $words.' Pesos'.($cents ? sprintf(' and %02d/100', $cents) : ' Only');
     }
 
     /** Who receives the money: one of our team, or the business. */

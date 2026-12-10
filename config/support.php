@@ -54,6 +54,12 @@ return [
         'days_before' => 7,
         // How to pay the business, printed on bills. Each of our team adds their own on their profile.
         'payment_details' => null,
+        // On bills and receipts, under the business name.
+        'business_address' => null,
+        'business_tin' => null,
+        // "Official Receipt" only once the business has receipts registered with the BIR.
+        'receipt_title' => 'Acknowledgement Receipt',
+        'email_receipts' => true,
         // Such as GCash and BPI, each with its QR code: a list of {name, account, qr}.
         'ways_to_pay' => [],
     ],

@@ -8,6 +8,7 @@ use App\Filament\Auth\StaffProfile;
 use App\Http\Middleware\RequireNewPassword;
 use App\Http\Middleware\RequireTwoStep;
 use App\Livewire\Guide;
+use App\Services\Support\ViewAs;
 use Filament\Actions\Action;
 use Filament\Auth\MultiFactor\App\AppAuthentication;
 use Filament\Http\Middleware\Authenticate;
@@ -61,6 +62,7 @@ class AdminPanelProvider extends PanelProvider
                 Action::make('guide')->label('How to use this app')->icon('heroicon-o-question-mark-circle')->url(fn () => Guide::url())])
             ->renderHook(PanelsRenderHook::BODY_END, fn () => auth()->check() ? view('filament.file-preview') : '')
             ->renderHook(PanelsRenderHook::BODY_END, fn () => Guide::shouldShow() ? Blade::render('@livewire(\App\Livewire\Guide::class)') : '')
+            ->renderHook(PanelsRenderHook::BODY_START, fn () => app(ViewAs::class)->isActive() ? view('filament.viewing-as') : '')
             ->renderHook(PanelsRenderHook::HEAD_END, fn () => view('filament.improve'))
             ->renderHook(PanelsRenderHook::HEAD_END, fn () => view('filament.phone-app', ['manifest' => '/manifest-staff.webmanifest']))
             ->renderHook(PanelsRenderHook::CONTENT_START, fn () => auth()->check() ? Blade::render('@livewire(\App\Livewire\ActivityAlerts::class)') : '')

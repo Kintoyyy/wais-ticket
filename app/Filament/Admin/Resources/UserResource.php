@@ -8,6 +8,8 @@ use App\Filament\Auth\StaffProfile;
 use App\Filament\Support\DeletePerson;
 use App\Models\Telco;
 use App\Models\User;
+use App\Services\Support\ViewAs;
+use Filament\Actions\Action;
 use Filament\Forms\Components\CheckboxList;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
@@ -81,7 +83,15 @@ class UserResource extends Resource
             IconColumn::make('is_active')->label('Can sign in')->boolean(),
             IconColumn::make('is_available')->label('Available')->boolean(),
         ])->filters([SelectFilter::make('telco_id')->label('Company')->relationship('telco', 'name')])
-            ->recordActions([DeletePerson::action()->iconButton()]);
+            ->recordActions([
+                Action::make('viewAs')->label('View as')->icon('heroicon-m-eye')->color('gray')
+                    ->visible(fn (User $record) => app(ViewAs::class)->canView(auth()->user(), $record))
+                    ->requiresConfirmation()->modalIcon('heroicon-o-eye')->modalHeading(fn (User $record) => "See the app as {$record->name}?")
+                    ->modalDescription('You see exactly what they see. Anything you do is done as them, and logged under your name. Use "Back to my account" at the top to return.')
+                    ->modalSubmitActionLabel('View as them')
+                    ->action(fn (User $record, $livewire) => $livewire->redirect(app(ViewAs::class)->start(auth()->user(), $record))),
+                DeletePerson::action()->iconButton(),
+            ]);
     }
 
     public static function getPages(): array

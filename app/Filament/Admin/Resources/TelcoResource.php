@@ -80,6 +80,8 @@ class TelcoResource extends Resource
                     ->visible(fn (Get $get) => $get('show_billing') && $get('email_bills')),
                 TextInput::make('billing_email')->label('Billing email')->email()->maxLength(255)->placeholder('accounting@company.ph')
                     ->helperText('Bills go here as well as to their managers.')->visible(fn (Get $get) => (bool) $get('show_billing')),
+                Textarea::make('billing_address')->label('Billing address')->rows(2)->maxLength(500)->helperText('Under "Bill to" on bills and receipts.'),
+                TextInput::make('tin')->label('TIN')->maxLength(30)->placeholder('000-000-000-00000'),
                 Textarea::make('billing_instructions')->label('Payment instructions for them')->rows(3)->maxLength(2000)->columnSpanFull()
                     ->placeholder('Pay to our BPI account only. Use your company code as the reference.')
                     ->helperText('Printed on their bills and Billing page, above the ways to pay.')->visible(fn (Get $get) => (bool) $get('show_billing')),

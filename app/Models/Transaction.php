@@ -17,7 +17,7 @@ class Transaction extends Model
 
     protected $guarded = ['id'];
 
-    private const CHANGEABLE = ['voided_at', 'voided_by_id', 'void_reason', 'reminded_on', 'billed_at', 'company_reminded_on', 'updated_at'];
+    private const CHANGEABLE = ['voided_at', 'voided_by_id', 'void_reason', 'reminded_on', 'billed_at', 'company_reminded_on', 'receipt_sent_at', 'updated_at'];
 
     protected function casts(): array
     {
@@ -79,6 +79,12 @@ class Transaction extends Model
     public function billNumber(): string
     {
         return sprintf('B-%06d', $this->id);
+    }
+
+    /** A payment's receipt number. */
+    public function receiptNumber(): string
+    {
+        return sprintf('R-%06d', $this->id);
     }
 
     /** What the charge is for, as a bill names it. */
