@@ -31,7 +31,8 @@ class MonthlyReportResource extends Resource
     public static function form(Schema $schema): Schema
     {
         return $schema->columns(1)->components([
-            Textarea::make('summary')->label('Summary for the company')->placeholder('What went well, what kept breaking, and what you suggest')->rows(6)->maxLength(5000),
+            Textarea::make('summary')->label('Summary for the company')->placeholder('What went well, what kept breaking, and what you suggest')->rows(6)->maxLength(5000)
+                ->aiGuide('A summary of the month for the company\'s managers, printed on their monthly report. Short paragraphs: what went well, what kept breaking, then what we suggest. Plain words, no blame, no jargon they would not know.'),
             Toggle::make('show_time')->label('Show how much time we spent'),
         ]);
     }

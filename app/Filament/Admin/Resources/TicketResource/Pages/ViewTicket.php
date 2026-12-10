@@ -105,17 +105,21 @@ class ViewTicket extends ViewRecord
                 Action::make('time')->label('Log time')->icon('heroicon-m-clock')
                     ->schema([
                         TextInput::make('minutes')->label('How many minutes?')->integer()->minValue(1)->maxValue(1440)->required(),
-                        TextInput::make('note')->hintActions(Improve::actions())->label('What on?')->maxLength(255),
+                        TextInput::make('note')->hintActions(Improve::actions())->label('What on?')->maxLength(255)
+                            ->aiGuide('A few words on the work done in the logged time, starting with a verb.'),
                     ])
                     ->action(fn (array $data, Ticket $record) => $this->attempt(fn () => $service->logTime($record, (int) $data['minutes'], $data['note'] ?? null, auth()->user()), 'Time logged')),
                 Action::make('askApproval')->label('Ask for approval')->icon('heroicon-m-hand-thumb-up')
                     ->visible(fn (Ticket $record) => $record->status->isActive() && ! $this->pendingChange($record))
                     ->modalDescription('Their manager gets an email and answers in the portal. The company sees everything you write here.')
                     ->schema([
-                        TextInput::make('title')->hintActions(Improve::actions())->label('What do you want to do?')->placeholder('Upgrade RouterOS on core-router')->required()->maxLength(255),
+                        TextInput::make('title')->hintActions(Improve::actions())->label('What do you want to do?')->placeholder('Upgrade RouterOS on core-router')->required()->maxLength(255)
+                            ->aiGuide('A short title for a planned change that the company\'s manager must approve. Start with a verb and name the device.'),
                         ToggleButtons::make('risk')->inline()->required()->options(['low' => 'Low', 'medium' => 'Medium', 'high' => 'High'])->colors(['low' => 'success', 'medium' => 'warning', 'high' => 'danger']),
-                        Textarea::make('plan')->label('The steps, and what they will notice')->rows(4)->required()->maxLength(5000),
-                        Textarea::make('rollback_plan')->label('If it goes wrong, how do you undo it?')->rows(3)->required()->maxLength(5000),
+                        Textarea::make('plan')->label('The steps, and what they will notice')->rows(4)->required()->maxLength(5000)
+                            ->aiGuide('The plan for a change, read by the company\'s manager before they approve it. Numbered steps, one per line, then what their users will notice, such as downtime and how long it lasts.'),
+                        Textarea::make('rollback_plan')->label('If it goes wrong, how do you undo it?')->rows(3)->required()->maxLength(5000)
+                            ->aiGuide('How to undo the change if it goes wrong, read by the company\'s manager. Numbered steps, one per line.'),
                         DateTimePicker::make('starts_at')->label('Start')->seconds(false)->after('now')->requiredWith('ends_at'),
                         DateTimePicker::make('ends_at')->label('End')->seconds(false)->after('starts_at')->requiredWith('starts_at'),
                     ])
@@ -126,7 +130,8 @@ class ViewTicket extends ViewRecord
                     ->schema([
                         Radio::make('approve')->hiddenLabel()->required()->boolean('Approved', 'Not approved'),
                         TextInput::make('name')->label('Who answered?')->required()->maxLength(255),
-                        Textarea::make('note')->rows(2)->maxLength(1000),
+                        Textarea::make('note')->rows(2)->maxLength(1000)
+                            ->aiGuide('What the company\'s manager said when they answered by phone or chat, such as conditions or a preferred time. One or two sentences.'),
                     ])
                     ->action(fn (array $data, Ticket $record) => $this->attempt(
                         fn () => app(ChangeApprovals::class)->recordAnswer($this->pendingChange($record), (bool) $data['approve'], $data['name'], $data['note'] ?? null, auth()->user()), 'Answer recorded')),

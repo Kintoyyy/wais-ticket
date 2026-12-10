@@ -32,8 +32,10 @@ class CannedReplyResource extends Resource
     public static function form(Schema $schema): Schema
     {
         return $schema->columns(1)->components([
-            TextInput::make('title')->hintActions(Improve::actions())->required()->maxLength(255),
-            Textarea::make('body')->required()->rows(8)->maxLength(10000),
+            TextInput::make('title')->hintActions(Improve::actions())->required()->maxLength(255)
+                ->aiGuide('A short name our team picks this saved reply by: what the reply is for.'),
+            Textarea::make('body')->required()->rows(8)->maxLength(10000)
+                ->aiGuide('A saved reply our team sends to many companies in ticket chats. Friendly and short. Leave out details that only fit one ticket, such as names and dates.'),
         ]);
     }
 

@@ -44,7 +44,8 @@ class AiSettings extends SettingsPage
                 Toggle::make('services.ai.companies')->label('Companies can use "Improve with AI" too')->columnSpanFull()->visible($on),
                 Textarea::make('services.ai.instructions')->label('Extra instructions')->rows(4)->maxLength(3000)->columnSpanFull()->visible($on)
                     ->placeholder('Such as: Write summaries in Filipino. Routers at Site A are being replaced, so ignore their old alerts.')
-                    ->helperText('Sent with every request, so leave out passwords.'),
+                    ->helperText('Sent with every request, so leave out passwords.')
+                    ->aiGuide('Instructions for an AI that sums up tickets and checks devices for our support team. One short instruction per line, written as a command.'),
             ]),
             Section::make('Daily device check')->visible($on)->columns(2)->schema([
                 Toggle::make('services.ai.daily_check')->label('Check every company\'s devices each day')->live()->columnSpanFull(),

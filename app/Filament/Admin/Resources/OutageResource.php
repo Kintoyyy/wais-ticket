@@ -44,7 +44,8 @@ class OutageResource extends Resource
     {
         return $schema->columns(1)->components([
             Section::make()->schema([
-                TextInput::make('title')->hintActions(Improve::actions())->label('What is happening? Only we see this.')->placeholder('Upstream down in the north')->required()->maxLength(255),
+                TextInput::make('title')->hintActions(Improve::actions())->label('What is happening? Only we see this.')->placeholder('Upstream down in the north')->required()->maxLength(255)
+                    ->aiGuide('A short title for an outage, for our own team: what is down and where.'),
                 self::ticketSelect()->label('Which tickets are part of it?')->required(),
                 self::updateField()->label('First update, sent to all of them'),
             ]),
@@ -61,7 +62,8 @@ class OutageResource extends Resource
     public static function updateField(): Textarea
     {
         return Textarea::make('body')->required()->rows(4)->maxLength(5000)
-            ->helperText('Every affected company reads the same words, so do not name any of them.');
+            ->helperText('Every affected company reads the same words, so do not name any of them.')
+            ->aiGuide('An update on an outage, sent to every affected company. Say what is affected, what we are doing about it, and when the next update or fix is expected, if the text says. Two to four sentences, calm and plain. Never name a company.');
     }
 
     public static function infolist(Schema $schema): Schema

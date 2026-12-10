@@ -69,7 +69,8 @@ class AssetResource extends Resource
             TextInput::make('ip')->label('IP address')->ip()->disabled(fn (?Asset $record) => $record?->librenms_device_id !== null),
             Select::make('in_scope')->label('Do we support this device?')->placeholder('Decide by type')->options([1 => 'Yes', 0 => 'No'])
                 ->helperText('By default, MikroTik and servers are supported. Only supported devices open tickets automatically.'),
-            Textarea::make('notes')->rows(3)->columnSpanFull(),
+            Textarea::make('notes')->rows(3)->columnSpanFull()
+                ->aiGuide('Our notes on this device: what it does, how to reach it and anything unusual about it. Short lines. Never passwords.'),
         ]);
     }
 

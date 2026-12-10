@@ -29,11 +29,13 @@ class MaintenanceWindowsRelationManager extends RelationManager
     public function form(Schema $schema): Schema
     {
         return $schema->components([
-            TextInput::make('title')->hintActions(Improve::actions())->required()->maxLength(255),
+            TextInput::make('title')->hintActions(Improve::actions())->required()->maxLength(255)
+                ->aiGuide('A short title for planned work: what is being done and to which devices.'),
             TextInput::make('approved_by')->maxLength(255),
             DateTimePicker::make('starts_at')->required()->seconds(false),
             DateTimePicker::make('ends_at')->required()->seconds(false)->after('starts_at'),
-            Textarea::make('details')->rows(3)->columnSpanFull(),
+            Textarea::make('details')->rows(3)->columnSpanFull()
+                ->aiGuide('What work is planned, which sites, devices or services it affects, and what users will notice and for how long.'),
         ]);
     }
 

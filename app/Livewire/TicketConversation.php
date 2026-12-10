@@ -96,7 +96,9 @@ class TicketConversation extends Component implements HasActions, HasSchemas
 
     public function improveAction(): Action
     {
-        return Improve::make(fn (): array => ['data.body', (string) ($this->data['body'] ?? '')], fn () => 'A message in a support ticket');
+        return Improve::make(fn (): array => ['data.body', (string) ($this->data['body'] ?? '')], fn () => 'Message in a support ticket chat', about: fn (): array => [
+            'what_belongs_in_it' => 'A chat message between a company and our support team about one problem. Short and friendly, like a chat rather than a letter: no greeting line or sign-off. Say what was done or found, and what happens next, if the text says.',
+        ]);
     }
 
     public function insertReply(int $id): void

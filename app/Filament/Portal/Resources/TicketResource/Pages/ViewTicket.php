@@ -48,16 +48,19 @@ class ViewTicket extends ViewRecord
     {
         return [
             $this->answer('approve', 'Approve', true)->icon('heroicon-m-check')->color('success')
-                ->schema([Textarea::make('note')->label('Anything we should know?')->rows(2)->maxLength(1000)]),
+                ->schema([Textarea::make('note')->label('Anything we should know?')->rows(2)->maxLength(1000)
+                    ->aiGuide('A short note from the manager approving a planned change, such as a condition or a better time.')]),
             $this->answer('decline', 'Decline', false)->icon('heroicon-m-x-mark')->color('danger')
-                ->schema([Textarea::make('note')->label('Why not?')->rows(2)->required()->maxLength(1000)]),
+                ->schema([Textarea::make('note')->label('Why not?')->rows(2)->required()->maxLength(1000)
+                    ->aiGuide('Why the manager is declining a planned change, and what would make it acceptable, if the text says.')]),
             Action::make('rate')->label(fn (Ticket $record) => $record->rating ? 'Change your rating' : 'Rate our help')->icon('heroicon-m-star')
                 ->visible(fn (Ticket $record) => ! $record->status->isActive() && ! $record->merged_into_id)
                 ->fillForm(fn (Ticket $record) => ['stars' => $record->rating, 'comment' => $record->rating_comment])
                 ->schema([
                     ToggleButtons::make('stars')->label('How did we do?')->inline()->required()
                         ->options([1 => '1 · Bad', 2 => '2', 3 => '3 · OK', 4 => '4', 5 => '5 · Great']),
-                    Textarea::make('comment')->label('Anything to add?')->rows(3)->maxLength(2000),
+                    Textarea::make('comment')->label('Anything to add?')->rows(3)->maxLength(2000)
+                        ->aiGuide('Feedback on how our support team handled a ticket. Keep the writer\'s opinion, whether good or bad.'),
                 ])
                 ->action(function (array $data, Ticket $record): void {
                     app(TicketService::class)->rate($record, (int) $data['stars'], $data['comment'] ?? null, auth()->user());

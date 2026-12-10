@@ -1,6 +1,8 @@
 <?php
 
 use App\Enums\Role;
+use App\Filament\Admin\Resources\TelcoResource\Pages\ViewTelco;
+use App\Filament\Admin\Resources\TelcoResource\RelationManagers\ContractsRelationManager;
 use App\Filament\Admin\Resources\TicketResource;
 use App\Filament\Admin\Resources\TicketResource\Pages\CreateTicket;
 use App\Filament\Admin\Widgets\DeviceCheck;
@@ -171,6 +173,37 @@ it('puts the button on other text boxes', function () {
 
     livewire(CreateTicket::class)->fillForm(['description' => 'bad'])
         ->callAction(TestAction::make('improve')->schemaComponent('description'))->assertDispatched('text-improved', path: 'data.description', before: 'bad', after: 'Better');
+});
+
+it('tells the AI what belongs in the box', function () {
+    ($this->answer)(['text' => "- MikroTik routers\n- OLTs"]);
+
+    livewire(ContractsRelationManager::class, ['ownerRecord' => $this->telco, 'pageClass' => ViewTelco::class])
+        ->mountAction(TestAction::make('create')->table())
+        ->fillForm(['in_scope' => 'What we support: Mikrotik, OLTs'])
+        ->callAction(TestAction::make('improve')->schemaComponent('in_scope'))
+        ->assertDispatched('text-improved', after: "- MikroTik routers\n- OLTs");
+
+    Http::assertSent(function (Request $request): bool {
+        $prompt = $request['messages'][1]['content'];
+
+        return str_contains($prompt, 'Box: What we support') && str_contains($prompt, 'Form: company contract')
+            && str_contains($prompt, 'one item per line') && str_contains($prompt, 'Written by: Our support team')
+            && ! str_contains($prompt, 'what_it_is');
+    });
+});
+
+it('takes the text out when the AI sends back what it was given', function () {
+    ($this->answer)(['text' => '{"what_it_is":"What we support","text":"- MikroTik routers"}']);
+
+    expect(app(Assistant::class)->improve('mikrotik', 'What we support'))->toBe('- MikroTik routers');
+});
+
+it('says so when the text is already good', function () {
+    ($this->answer)(['text' => 'We fixed the VPN.']);
+
+    livewire(TicketConversation::class, ['record' => $this->ticket])->set('data.body', 'We fixed the VPN.')
+        ->call('mountAction', 'improve')->assertNotified('It already reads well')->assertNotDispatched('text-improved');
 });
 
 it('keeps passwords and our own instructions out of it', function () {

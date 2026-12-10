@@ -42,7 +42,8 @@ class ViewOutage extends ViewRecord
             Action::make('cause')->label('Record the cause')->icon('heroicon-m-pencil-square')->color('gray')
                 ->modalDescription('Only we see this.')
                 ->fillForm(fn (Outage $record) => ['root_cause' => $record->root_cause])
-                ->schema([Textarea::make('root_cause')->label('What caused it, and how do we stop it happening again?')->rows(4)->maxLength(5000)])
+                ->schema([Textarea::make('root_cause')->label('What caused it, and how do we stop it happening again?')->rows(4)->maxLength(5000)
+                    ->aiGuide('The root cause of an outage, then what will stop it happening again. It may be shown to the affected companies, so name no company.')])
                 ->action(fn (array $data, Outage $record) => $record->update($data)),
         ];
     }

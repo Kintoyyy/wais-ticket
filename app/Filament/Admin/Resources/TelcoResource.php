@@ -64,7 +64,8 @@ class TelcoResource extends Resource
                 TextInput::make('asn')->label('ASN')->maxLength(20),
                 TextInput::make('technology')->placeholder('FTTH, wireless')->maxLength(255),
                 TextInput::make('subscriber_count')->numeric()->minValue(0),
-                Textarea::make('coverage_areas')->rows(2)->maxLength(2000),
+                Textarea::make('coverage_areas')->rows(2)->maxLength(2000)
+                    ->aiGuide('The towns, cities or provinces this company serves, as one comma-separated list with correct place names.'),
                 Repeater::make('upstreams')->label('Upstream providers')->columns(2)->columnSpanFull()->defaultItems(0)->schema([
                     TextInput::make('name')->required(),
                     TextInput::make('hotline'),

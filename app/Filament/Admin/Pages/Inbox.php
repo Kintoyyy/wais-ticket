@@ -230,7 +230,9 @@ class Inbox extends Page
 
     public function improveAction(): Action
     {
-        return Improve::make(fn (): array => ['data.body', (string) ($this->data['body'] ?? '')], fn () => 'An email to a customer');
+        return Improve::make(fn (): array => ['data.body', (string) ($this->data['body'] ?? '')], fn () => 'Reply to an email', about: fn (): array => [
+            'what_belongs_in_it' => 'An email reply from our support team. A short greeting, then the answer in short paragraphs. No sign-off, because the sender\'s name is added.',
+        ]);
     }
 
     public function ticketAction(): Action
@@ -248,7 +250,8 @@ class Inbox extends Page
         return Action::make('forward')->modalHeading('Forward this email')->modalSubmitActionLabel('Forward')
             ->schema([
                 $this->people('to')->label('To')->required(),
-                Textarea::make('note')->label('Message')->rows(4)->maxLength(20000),
+                Textarea::make('note')->label('Message')->rows(4)->maxLength(20000)
+                    ->aiGuide('A short note above an email being forwarded: why it is being sent and what the reader should do. No sign-off, because the sender\'s name is added.'),
             ])
             ->action(function (array $data, array $arguments): void {
                 $thread = $this->openThread();
@@ -269,7 +272,8 @@ class Inbox extends Page
                 $this->people('to')->label('To')->required(),
                 $this->people('cc')->label('Copy to'),
                 TextInput::make('subject')->required()->maxLength(255),
-                Textarea::make('body')->label('Message')->required()->rows(10)->autosize()->maxLength(20000),
+                Textarea::make('body')->label('Message')->required()->rows(10)->autosize()->maxLength(20000)
+                    ->aiGuide('A new email from our support team. Start with a short greeting, then the message in short paragraphs. No sign-off, because the sender\'s name is added.'),
                 Attachments::field('Files'),
             ])
             ->action(function (array $data): void {

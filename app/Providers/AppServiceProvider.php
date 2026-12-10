@@ -34,6 +34,7 @@ class AppServiceProvider extends ServiceProvider
         });
 
         Table::configureUsing(fn (Table $table) => $table->paginationPageOptions([10, 25, 50, 100, 250, 500])->defaultPaginationPageOption(100));
+        Improve::register();
         Textarea::configureUsing(fn (Textarea $box) => $box->hintActions(Improve::actions()));
         Password::defaults(fn () => Password::min(config('support.passwords.min')));
         FilamentTimezone::set(config('app.display_timezone'));

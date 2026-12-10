@@ -43,12 +43,14 @@ class IssueTypeResource extends Resource
             Section::make('Issue')->columns(2)->schema([
                 TextInput::make('name')->required()->maxLength(255),
                 TextInput::make('slug')->required()->alphaDash()->unique(ignoreRecord: true)->disabledOn('edit')->helperText('A short fixed name. It cannot be changed later.'),
-                TextInput::make('description')->hintActions(Improve::actions())->maxLength(255)->helperText('Shown to company staff when they choose an issue.')->columnSpanFull(),
+                TextInput::make('description')->hintActions(Improve::actions())->maxLength(255)->helperText('Shown to company staff when they choose an issue.')->columnSpanFull()
+                    ->aiGuide('One sentence that helps company staff tell whether this is the right issue to choose.'),
                 Select::make('default_severity')->options(Severity::class)->required()->default('s3'),
                 TextInput::make('sort')->integer()->default(0),
                 Toggle::make('is_active')->label('Show this issue')->default(true),
                 Toggle::make('in_scope')->label('We handle this')->default(true)->live(),
-                Textarea::make('out_of_scope_message')->label('What to tell them instead')->visible(fn (Get $get) => ! $get('in_scope'))->columnSpanFull(),
+                Textarea::make('out_of_scope_message')->label('What to tell them instead')->visible(fn (Get $get) => ! $get('in_scope'))->columnSpanFull()
+                    ->aiGuide('Shown to company staff who choose an issue we do not handle. Politely say we do not handle it and who they should contact instead, if the text says. Two or three sentences.'),
             ]),
             Section::make('Who gets it')->columns(2)->schema([
                 Select::make('team_id')->relationship('team', 'name')->preload()->helperText('Goes to the least busy available member.'),

@@ -42,12 +42,14 @@ class NotesRelationManager extends RelationManager
     public function form(Schema $schema): Schema
     {
         return $schema->components([
-            TextInput::make('title')->hintActions(Improve::actions())->required()->maxLength(255),
+            TextInput::make('title')->hintActions(Improve::actions())->required()->maxLength(255)
+                ->aiGuide('A short title that says what the note is about, so it can be found in a list.'),
             Select::make('category')->required()->options(fn () => collect(NoteCategory::cases())
                 ->reject(fn (NoteCategory $c) => $c === NoteCategory::Commercial && ! auth()->user()->isSupervisor())
                 ->mapWithKeys(fn (NoteCategory $c) => [$c->value => $c->getLabel()])->all()),
             Textarea::make('body')->required()->rows(6)->maxLength(20000)->columnSpanFull()
-                ->helperText('Never put passwords here. Link to your password vault instead.'),
+                ->helperText('Never put passwords here. Link to your password vault instead.')
+                ->aiGuide('A note about this company for our technicians, such as how to reach a site, a procedure or a quirk of their network. Short paragraphs or numbered steps, easy to scan during an outage.'),
             Attachments::field('Photos or files')->columnSpanFull()
                 ->preventFilePathTampering(allowFilePathUsing: fn (string $file, ?TelcoNote $record) => $record?->attachments()->where('path', $file)->exists() ?? false),
             Toggle::make('is_pinned')->label('Pin as a warning on every ticket')->live(),

@@ -60,12 +60,14 @@ class TicketResource extends Resource
                     ToggleButtons::make('severity')->label('How bad is it?')->required()->inline()
                         ->options(['s1' => 'Everything is down', 's2' => 'Some customers are down', 's3' => 'Slow or unstable', 's4' => 'Just a question or request'])
                         ->colors(['s1' => 'danger', 's2' => 'warning', 's3' => 'info', 's4' => 'gray']),
-                    TextInput::make('subject')->hintActions(Improve::actions())->label('Short title')->placeholder('Example: PPPoE users cannot connect')->required()->maxLength(255)->live(onBlur: true),
+                    TextInput::make('subject')->hintActions(Improve::actions())->label('Short title')->placeholder('Example: PPPoE users cannot connect')->required()->maxLength(255)
+                        ->aiGuide('A short title for a support ticket that says what is not working and where, in under ten words.')->live(onBlur: true),
                     View::make('filament.similar')
                         ->viewData(fn (Get $get) => ['tickets' => filled($get('subject'))
                             ? app(TicketService::class)->similar(auth()->user()->telco_id, $get('issue_type_id'), $get('asset_id'), $get('subject'))
                             : collect()]),
-                    Textarea::make('description')->label('What happened?')->placeholder('When did it start? What have you tried?')->required()->rows(4)->maxLength(20000),
+                    Textarea::make('description')->label('What happened?')->placeholder('When did it start? What have you tried?')->required()->rows(4)->maxLength(20000)
+                        ->aiGuide('A problem report to our support team: what is not working, since when, which sites, devices or users are affected, and what was already tried. Keep error messages exactly as written.'),
                     StaffTicketResource::deviceSelect(fn () => auth()->user()->telco_id)->label('Which device?')
                         ->helperText('Skip this if it is not listed.')
                         ->visible(fn () => Asset::whereNull('archived_at')->exists()),

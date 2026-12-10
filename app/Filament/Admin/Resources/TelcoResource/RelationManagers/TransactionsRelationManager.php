@@ -145,7 +145,8 @@ class TransactionsRelationManager extends RelationManager
                 TextInput::make('due_day')->label('Due on which day of the month?')->integer()->minValue(1)->maxValue(31)->required()->live(onBlur: true),
                 DatePicker::make('ends_on')->label('Ends')->afterOrEqual('starts_on')->live(onBlur: true)->helperText('Set this to stop new charges.'),
                 TextInput::make('included_hours')->label('Support hours included each period')->integer()->minValue(1)->maxValue(10000)->helperText('Optional. Compared with the time your staff log.'),
-                Textarea::make('notes')->rows(2)->maxLength(2000),
+                Textarea::make('notes')->rows(2)->maxLength(2000)
+                    ->aiGuide('Our own notes on this billing plan, such as what was agreed and with whom. One or two sentences.'),
                 TextEntry::make('preview')->hiddenLabel()->state(fn (Get $get) => $this->preview($get)),
             ])
             ->action(fn (array $data, Action $action) => $this->attempt($action, 'Retainer saved', fn () => app(Ledger::class)->saveRetainer($this->getOwnerRecord(), $data, auth()->user())));

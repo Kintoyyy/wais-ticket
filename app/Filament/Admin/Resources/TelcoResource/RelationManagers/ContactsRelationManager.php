@@ -32,7 +32,8 @@ class ContactsRelationManager extends RelationManager
         return $schema->components([
             ...ContactFields::make(),
             // The company's manager edits the rest too, but never sees this.
-            TextInput::make('instructions')->hintActions(Improve::actions())->placeholder('Call only for S1')->maxLength(255)->helperText('Only we see this.'),
+            TextInput::make('instructions')->hintActions(Improve::actions())->placeholder('Call only for S1')->maxLength(255)->helperText('Only we see this.')
+                ->aiGuide('A short rule for our team on when and how to contact this person.'),
         ]);
     }
 

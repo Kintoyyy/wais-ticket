@@ -77,8 +77,10 @@ class TicketResource extends Resource
                 Select::make('severity')->options(Severity::class)->placeholder('Use the default for this issue'),
             ]),
             Section::make('Details')->columns(2)->schema([
-                TextInput::make('subject')->hintActions(Improve::actions())->required()->maxLength(255)->columnSpanFull(),
-                Textarea::make('description')->label('What happened? Paste the chat message here.')->required()->rows(5)->maxLength(20000)->columnSpanFull(),
+                TextInput::make('subject')->hintActions(Improve::actions())->required()->maxLength(255)->columnSpanFull()
+                    ->aiGuide('A short title for the ticket that says what is not working and where, in under ten words.'),
+                Textarea::make('description')->label('What happened? Paste the chat message here.')->required()->rows(5)->maxLength(20000)->columnSpanFull()
+                    ->aiGuide('A problem a company reported, often pasted from a chat. Turn it into a clear report: what is not working, since when, which sites, devices or users are affected, and what was already tried. Keep their own words where they matter, such as error messages.'),
                 self::deviceSelect(fn (Get $get) => $get('telco_id')),
                 TextInput::make('telco_reference')->label("Company's own reference")->maxLength(255),
                 IssueQuestions::fields()->columnSpanFull(),
@@ -184,7 +186,8 @@ class TicketResource extends Resource
     public static function resolutionField(): Textarea
     {
         return Textarea::make('resolution')->label('What was wrong, and how was it fixed?')->rows(3)->maxLength(5000)
-            ->helperText('Only we see this. It shows in the device\'s history next time.');
+            ->helperText('Only we see this. It shows in the device\'s history next time.')
+            ->aiGuide('A note for our own technicians who meet this problem again: first the cause, then what fixed it, then anything to watch for. One to four sentences. Technical terms are fine.');
     }
 
     public static function getPages(): array
