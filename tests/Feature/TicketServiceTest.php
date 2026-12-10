@@ -75,6 +75,22 @@ it('prefers the fixed person and skips anyone unavailable', function () {
     expect(($this->file)()->assignee_id)->toBe($this->agents[0]->id);
 });
 
+it('gives the company\'s chosen person its new tickets while they are available', function () {
+    $chosen = User::factory()->create();
+    $this->telco->update(['default_assignee_id' => $chosen->id]);
+    $this->issue->update(['default_assignee_id' => $this->agents[1]->id]);
+
+    expect(($this->file)()->assignee_id)->toBe($chosen->id)
+        ->and(($this->file)(['issue_type_id' => null])->assignee_id)->toBe($chosen->id);
+
+    $chosen->update(['is_available' => false]);
+    expect(($this->file)()->assignee_id)->toBe($this->agents[1]->id);
+
+    // Nobody chosen and no issue rules: nobody.
+    $this->telco->update(['default_assignee_id' => null]);
+    expect(($this->file)(['issue_type_id' => null])->assignee_id)->toBeNull();
+});
+
 it('tells supervisors when nobody could be assigned', function () {
     $this->agents->each->update(['is_available' => false]);
     $supervisor = User::factory()->role(Role::Supervisor)->create();

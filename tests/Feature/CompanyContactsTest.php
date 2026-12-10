@@ -6,7 +6,9 @@ use App\Filament\Portal\Resources\ContactResource\Pages\ManageContacts;
 use App\Models\Telco;
 use App\Models\TelcoContact;
 use App\Models\User;
+use App\Notifications\Invite;
 use Filament\Facades\Filament;
+use Illuminate\Support\Facades\Notification;
 
 use function Pest\Livewire\livewire;
 
@@ -59,3 +61,25 @@ it('takes only Messenger or Facebook links', function (string $link, bool $isAcc
     ['https://evil.test/m.me/jun', false],
     ['javascript:alert(1)//facebook.com/x', false],
 ]);
+
+it('invites the contacts the manager ticks, as people who can follow tickets', function () {
+    Notification::fake();
+    User::factory()->forTelco(Telco::factory()->create())->create(['email' => 'taken@other.test']);
+    $this->actingAs($this->manager);
+    $page = fn (array $jun) => livewire(AddContacts::class)->set('data.contacts', [($this->person)('Maria NOC'), ($this->person)('Jun', $jun)])->call('save');
+
+    $page(['invite' => true])->assertHasFormErrors();
+    $page(['invite' => true, 'email' => 'taken@other.test'])->assertHasFormErrors();
+    expect($this->telco->contacts()->count())->toBe(0);
+
+    livewire(AddContacts::class)->set('data.contacts', [
+        ($this->person)('Maria NOC', ['invite' => true, 'manager' => true, 'email' => 'maria@newco.test']),
+        ($this->person)('Jun', ['invite' => true, 'email' => 'jun@newco.test']),
+    ])->call('save')->assertHasNoFormErrors()->assertNotified();
+    expect(User::firstWhere('email', 'maria@newco.test')->role)->toBe(Role::TelcoManager);
+
+    $jun = User::firstWhere('email', 'jun@newco.test');
+    expect($jun)->telco_id->toBe($this->telco->id)->role->toBe(Role::TelcoUser)
+        ->and(User::where('telco_id', $this->telco->id)->count())->toBe(3);
+    Notification::assertSentTo($jun, Invite::class);
+});

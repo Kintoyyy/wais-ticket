@@ -39,6 +39,12 @@ class Telco extends Model
         return $this->belongsTo(User::class, 'account_manager_id');
     }
 
+    /** Who on our team gets this company's new tickets. */
+    public function defaultAssignee(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'default_assignee_id');
+    }
+
     public function users(): HasMany
     {
         return $this->hasMany(User::class);

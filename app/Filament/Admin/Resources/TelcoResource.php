@@ -57,6 +57,9 @@ class TelcoResource extends Resource
                 TextInput::make('code')->label('Short code')->required()->alphaDash()->maxLength(12)->unique(ignoreRecord: true),
                 Select::make('account_manager_id')->label('Account manager')->searchable()
                     ->options(fn () => User::whereNull('telco_id')->whereIn('role', Role::staff())->orderBy('name')->pluck('name', 'id')),
+                Select::make('default_assignee_id')->label('Assign their new tickets to')->searchable()->placeholder('Nobody, until someone takes it')
+                    ->options(fn () => User::whereNull('telco_id')->whereIn('role', Role::staff())->where('is_active', true)->orderBy('name')->pluck('name', 'id'))
+                    ->helperText('Only while they are marked available. Otherwise, or with nobody chosen, the issue type\'s rules in Settings decide, and if there are none it stays unassigned.'),
                 FileUpload::make('logo_path')->label('Company logo')->disk('public')->directory('company-logos')->visibility('public')
                     // No SVG: it can carry scripts.
                     ->acceptedFileTypes(['image/png', 'image/jpeg', 'image/webp'])->maxSize(1024)

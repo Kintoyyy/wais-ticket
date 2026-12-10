@@ -14,6 +14,7 @@ use App\Models\Attachment;
 use App\Models\Escalation;
 use App\Models\IssueType;
 use App\Models\Site;
+use App\Models\Telco;
 use App\Models\Ticket;
 use App\Models\TicketMessage;
 use App\Models\User;
@@ -81,7 +82,7 @@ class TicketService
         $this->checkBelongsToTelco(Site::class, 'site_id', $data);
 
         return DB::transaction(function () use ($data, $source, $actor, $files, $issueType): Ticket {
-            $assignee = $this->assigner->pick($issueType);
+            $assignee = $this->assigner->pick($issueType, Telco::find($data['telco_id'] ?? null));
 
             $ticket = Ticket::create([
                 ...$data,

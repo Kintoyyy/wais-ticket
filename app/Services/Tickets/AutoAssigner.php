@@ -5,14 +5,22 @@ namespace App\Services\Tickets;
 use App\Enums\Role;
 use App\Models\IssueType;
 use App\Models\Team;
+use App\Models\Telco;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
 
 class AutoAssigner
 {
-    /** The issue type's fixed person if available, otherwise its team's least busy available member. */
-    public function pick(?IssueType $issueType): ?User
+    /**
+     * The person chosen for this company if they are available. Otherwise the issue type's fixed person,
+     * then its team's least busy available member. Nobody when none of those apply.
+     */
+    public function pick(?IssueType $issueType, ?Telco $telco = null): ?User
     {
+        if ($telco?->default_assignee_id && ($person = $this->available()->find($telco->default_assignee_id))) {
+            return $person;
+        }
+
         if ($issueType === null || ! config('support.tickets.auto_assign')) {
             return null;
         }

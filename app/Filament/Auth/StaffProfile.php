@@ -3,8 +3,10 @@
 namespace App\Filament\Auth;
 
 use App\Filament\Support\RingPhone;
+use App\Models\User;
 use App\Services\Pager\Semaphore;
 use Closure;
+use Filament\Forms\Components\CheckboxList;
 use Filament\Forms\Components\TextInput;
 use Filament\Schemas\Schema;
 use Illuminate\Support\Arr;
@@ -18,6 +20,8 @@ class StaffProfile extends Profile
             $this->getNameFormComponent(),
             $this->getEmailFormComponent(),
             self::mobileField(),
+            CheckboxList::make('emails')->label('Emails I get')->options(User::EMAIL_KINDS)
+                ->helperText('You still see everything in the bell and on Telegram. Invitations and password resets always come.'),
             $this->getPasswordFormComponent(),
             $this->getPasswordConfirmationFormComponent(),
             $this->getCurrentPasswordFormComponent(),
@@ -31,6 +35,23 @@ class StaffProfile extends Profile
             RingPhone::section(),
             ...Arr::wrap($this->getMultiFactorAuthenticationContentComponent()),
         ]);
+    }
+
+    /** @param  array<string, mixed>  $data */
+    protected function mutateFormDataBeforeFill(array $data): array
+    {
+        $data['emails'] = array_values(array_diff(array_keys(User::EMAIL_KINDS), $this->getUser()->muted_emails ?? []));
+
+        return parent::mutateFormDataBeforeFill($data);
+    }
+
+    /** Stores what they turned off, so a new kind of email reaches everyone until they turn it off. */
+    protected function mutateFormDataBeforeSave(array $data): array
+    {
+        $data['muted_emails'] = array_values(array_diff(array_keys(User::EMAIL_KINDS), $data['emails'] ?? []));
+        unset($data['emails']);
+
+        return parent::mutateFormDataBeforeSave($data);
     }
 
     /** Where urgent tickets are texted. */

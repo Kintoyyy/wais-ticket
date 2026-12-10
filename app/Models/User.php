@@ -22,7 +22,7 @@ use Illuminate\Notifications\Notifiable;
 use Illuminate\Support\Facades\Storage;
 
 // role, telco_id and is_active decide what a person can reach, so they are never mass assignable.
-#[Fillable(['name', 'email', 'password', 'phone', 'telegram_chat_id', 'is_available', 'avatar_path'])]
+#[Fillable(['name', 'email', 'password', 'phone', 'telegram_chat_id', 'is_available', 'avatar_path', 'muted_emails'])]
 #[Hidden(['password', 'remember_token', 'ntfy_topic', 'app_authentication_secret', 'app_authentication_recovery_codes'])]
 class User extends Authenticatable implements FilamentUser, HasAppAuthentication, HasAppAuthenticationRecovery, HasAvatar, MustVerifyEmail
 {
@@ -45,6 +45,7 @@ class User extends Authenticatable implements FilamentUser, HasAppAuthentication
             'role' => Role::class,
             'is_active' => 'boolean',
             'is_available' => 'boolean',
+            'muted_emails' => 'array',
             // Anyone who has it can read their alerts.
             'ntfy_topic' => 'encrypted',
             'app_authentication_secret' => 'encrypted',
@@ -119,6 +120,19 @@ class User extends Authenticatable implements FilamentUser, HasAppAuthentication
     public function isSupervisor(): bool
     {
         return $this->isStaff() && $this->role !== Role::Agent;
+    }
+
+    /** The emails our staff can turn off for themselves. Invitations and password resets always come. */
+    public const EMAIL_KINDS = [
+        'new_ticket' => 'New tickets',
+        'assigned' => 'Tickets assigned to me',
+        'urgent' => 'Urgent problems, like a missed fix time or monitoring that stopped',
+    ];
+
+    /** Whether they still want this kind of email. */
+    public function wantsEmail(string $kind): bool
+    {
+        return $this->email_verified_at !== null && ! in_array($kind, $this->muted_emails ?? [], true);
     }
 
     public function isAdmin(): bool

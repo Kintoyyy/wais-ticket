@@ -3,6 +3,7 @@
 namespace App\Notifications;
 
 use App\Models\Telco;
+use App\Models\User;
 use App\Notifications\Channels\TelegramChannel;
 use Filament\Notifications\Notification as PanelNotification;
 use Illuminate\Bus\Queueable;
@@ -28,7 +29,7 @@ class MonitoringDown extends Notification implements ShouldQueue
         return array_keys(array_filter([
             'database' => true,
             TelegramChannel::class => config('services.telegram.bot_token') && $notifiable->telegram_chat_id,
-            'mail' => config('support.urgent_emails') && $notifiable->email_verified_at,
+            'mail' => config('support.urgent_emails') && $notifiable instanceof User && $notifiable->wantsEmail('urgent'),
         ]));
     }
 

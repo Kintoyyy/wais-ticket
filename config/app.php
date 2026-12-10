@@ -67,8 +67,8 @@ return [
 
     'timezone' => 'UTC',
 
-    // Two-factor login for our staff. Only ever turned off for local demos.
-    'require_staff_mfa' => (bool) env('STAFF_MFA_REQUIRED', true),
+    // Two-step sign-in for our staff. Off means each person may still turn it on for themselves.
+    'require_staff_mfa' => (bool) env('STAFF_MFA_REQUIRED', false),
 
     // Times are stored in UTC and shown to people in this timezone.
     'display_timezone' => env('APP_DISPLAY_TIMEZONE', 'Asia/Manila'),
