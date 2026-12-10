@@ -242,7 +242,7 @@ it('lists who owes what', function () {
     $this->actingAs($this->admin);
 
     livewire(Payments::class)->assertCanSeeTableRecords([$this->telco, $paid], inOrder: true)->assertCanNotSeeTableRecords([$never])
-        ->assertSee('Owed to us: ₱50,000.00 · Overdue: ₱50,000.00 · Received in December: ₱1.00');
+        ->assertSeeInOrder(['Owed to us', '₱50,000.00', 'Overdue', '₱50,000.00', '1 bill past due', 'Received in December', '₱1.00']);
 });
 
 it('carries the balance through a statement', function () {

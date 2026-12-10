@@ -4,11 +4,13 @@ namespace App\Filament\Admin\Pages;
 
 use App\Enums\TransactionType;
 use App\Filament\Admin\Resources\TelcoResource;
+use App\Models\PaymentSubmission;
 use App\Models\Telco;
 use App\Models\Transaction;
 use App\Services\Billing\Ledger;
 use Filament\Pages\Page;
 use Filament\Schemas\Components\EmbeddedTable;
+use Filament\Schemas\Components\View;
 use Filament\Schemas\Schema;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Concerns\InteractsWithTable;
@@ -33,20 +35,56 @@ class Payments extends Page implements HasTable
         return auth()->user()?->can('viewAny', Transaction::class) ?? false;
     }
 
-    public function getSubheading(): string
-    {
-        $accounts = Telco::whereHas('transactions')->with('transactions')->get()->map(app(Ledger::class)->account(...));
-        $month = Ledger::today()->startOfMonth();
-        $received = (int) Transaction::where('type', TransactionType::Payment)->whereNull('voided_at')->whereDate('occurred_on', '>=', $month)->whereDate('occurred_on', '<=', $month->endOfMonth())->sum('amount');
-
-        return 'Owed to us: '.Ledger::pesos($accounts->sum(fn (array $a) => max(0, $a['balance'])))
-            .' · Overdue: '.Ledger::pesos($accounts->sum('overdue'))
-            ." · Received in {$month->format('F')}: ".Ledger::pesos($received);
-    }
+    /** @var array<int, array<string, mixed>>|null Each company's account, by ID, worked out once per request. */
+    private ?array $accounts = null;
 
     public function content(Schema $schema): Schema
     {
-        return $schema->components([EmbeddedTable::make()]);
+        return $schema->components([View::make('filament.payments-summary')->viewData(fn () => $this->summary()), EmbeddedTable::make()]);
+    }
+
+    /**
+     * Everything owed to us, sorted into overdue, coming up and later, plus proof waiting to be checked and what came in.
+     *
+     * @return array<string, mixed>
+     */
+    public function summary(): array
+    {
+        $today = Ledger::today();
+        $telcos = Telco::whereHas('transactions')->with(['transactions.project', 'transactions.retainer'])->get()->keyBy('id');
+        $bills = $telcos->flatMap(fn (Telco $telco) => $telco->transactions->whereNull('voided_at')->where('type', TransactionType::Charge)
+            ->map(fn (Transaction $bill) => ['bill' => $bill, 'telco' => $telco, 'left' => $this->accountOf($telco)['unpaid'][$bill->id] ?? 0])
+            ->filter(fn (array $row) => $row['left'] > 0))->sortBy(fn (array $row) => [$row['bill']->due_on, $row['bill']->id])->values();
+        $overdue = $bills->filter(fn (array $row) => $row['bill']->due_on->lt($today))->values();
+        $soon = $bills->filter(fn (array $row) => $row['bill']->due_on->gte($today) && $row['bill']->due_on->lte($today->addDays(30)))->values();
+        $received = fn ($from, $to) => (int) Transaction::where('type', TransactionType::Payment)->whereNull('voided_at')
+            ->whereDate('occurred_on', '>=', $from)->whereDate('occurred_on', '<=', $to)->sum('amount');
+        $month = $today->startOfMonth();
+        $proof = PaymentSubmission::where('status', PaymentSubmission::PENDING)->with(['telco', 'project', 'retainer'])->orderBy('created_at')->get();
+        $daysLate = fn (array $row) => (int) $row['bill']->due_on->diffInDays($today);
+
+        return [
+            'today' => $today,
+            'owed' => $telcos->sum(fn (Telco $t) => max(0, $this->accountOf($t)['balance'])),
+            'overdue' => $overdue,
+            'soon' => $soon,
+            'later' => $bills->sum('left') - $overdue->sum('left') - $soon->sum('left'),
+            'proof' => $proof,
+            'thisMonth' => $received($month, $month->endOfMonth()),
+            'lastMonth' => $received($month->subMonth(), $month->subMonth()->endOfMonth()),
+            'aging' => [
+                '1 to 30 days late' => $overdue->filter(fn ($r) => $daysLate($r) <= 30)->sum('left'),
+                '31 to 60' => $overdue->filter(fn ($r) => $daysLate($r) > 30 && $daysLate($r) <= 60)->sum('left'),
+                '61 to 90' => $overdue->filter(fn ($r) => $daysLate($r) > 60 && $daysLate($r) <= 90)->sum('left'),
+                'Over 90' => $overdue->filter(fn ($r) => $daysLate($r) > 90)->sum('left'),
+            ],
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    private function accountOf(Telco $telco): array
+    {
+        return $this->accounts[$telco->id] ??= app(Ledger::class)->account($telco);
     }
 
     public function table(Table $table): Table
@@ -64,8 +102,18 @@ class Payments extends Page implements HasTable
                 TextColumn::make('name')->label('Company')->searchable()->sortable()
                     ->description(fn (Telco $record) => $record->retainers->isEmpty() ? 'No retainer'
                         : $record->retainers->map(fn ($r) => $r->name().': '.Ledger::pesos($r->amount).' '.strtolower($r->cycle->getLabel()))->implode(' · ')),
-                TextColumn::make('status')->badge()->state(fn (Telco $record) => app(Ledger::class)->account($record)['status']),
+                TextColumn::make('status')->badge()->state(fn (Telco $record) => $this->accountOf($record)['status']),
                 TextColumn::make('balance')->label('Owes')->alignEnd()->sortable()->formatStateUsing(fn (int|string $state) => Ledger::pesos((int) $state)),
+                TextColumn::make('overdue')->label('Overdue')->alignEnd()->color('danger')->placeholder('')
+                    ->state(fn (Telco $record) => $this->accountOf($record)['overdue'] ? Ledger::pesos($this->accountOf($record)['overdue']) : null),
+                TextColumn::make('next_due')->label('Next due')->placeholder('')->visibleFrom('md')
+                    ->state(function (Telco $record): ?string {
+                        $unpaid = $this->accountOf($record)['unpaid'];
+                        $next = $record->transactions->whereNull('voided_at')->where('type', TransactionType::Charge)
+                            ->filter(fn (Transaction $t) => ($unpaid[$t->id] ?? 0) > 0 && $t->due_on->gte(Ledger::today()))->sortBy('due_on')->first();
+
+                        return $next ? $next->due_on->format('M j, Y').' · '.Ledger::pesos($unpaid[$next->id]) : null;
+                    }),
                 TextColumn::make('last_paid_on')->label('Last payment')->date('M j, Y')->placeholder('None')->sortable()->visibleFrom('md'),
             ]);
     }

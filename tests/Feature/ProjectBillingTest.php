@@ -2,6 +2,7 @@
 
 use App\Enums\Role;
 use App\Enums\TransactionType;
+use App\Filament\Admin\Pages\Payments;
 use App\Filament\Admin\Resources\TelcoResource\Pages\ViewTelco;
 use App\Filament\Admin\Resources\TelcoResource\RelationManagers\PaymentSubmissionsRelationManager;
 use App\Filament\Admin\Resources\TelcoResource\RelationManagers\ProjectsRelationManager;
@@ -373,4 +374,26 @@ it('writes the receipt with the amount in words and the bills it paid', function
 
     $this->actingAs($this->manager)->get(route('receipts.pdf', $payment))->assertOk()->assertHeader('content-type', 'application/pdf');
     $this->actingAs(User::factory()->forTelco(Telco::factory()->create(['show_billing' => true]), Role::TelcoManager)->create())->get(route('receipts.pdf', $payment))->assertNotFound();
+});
+
+it('sums up what is overdue, coming up and waiting to be checked', function () {
+    ($this->project)([
+        ['label' => 'Downpayment', 'amount' => 1000, 'due_on' => '2026-08-01'],
+        ['label' => 'Second', 'amount' => 2000, 'due_on' => '2026-11-20'],
+        ['label' => 'Third', 'amount' => 3000, 'due_on' => '2026-12-20'],
+        ['label' => 'Last', 'amount' => 4000, 'due_on' => '2027-03-01'],
+    ]);
+    ($this->pay)(400);
+    $this->ledger->submitProof($this->telco, ['amount' => 500, 'paid_on' => '2026-12-08', 'method' => 'gcash', 'reference' => 'GC-9', 'proof_path' => 'payment-proofs/r.jpg'], $this->manager);
+    $this->actingAs($this->admin);
+
+    $summary = livewire(Payments::class)->instance()->summary();
+    expect($summary['owed'])->toBe(960000)
+        ->and($summary['overdue']->pluck('left')->all())->toBe([60000, 200000])
+        ->and($summary['soon']->pluck('left')->all())->toBe([300000])
+        ->and($summary['later'])->toBe(400000)
+        ->and($summary['aging'])->toBe(['1 to 30 days late' => 200000, '31 to 60' => 0, '61 to 90' => 0, 'Over 90' => 60000]);
+
+    livewire(Payments::class)->assertSeeInOrder(['Proof to check', '1', '₱500.00 sent in the portal'])
+        ->assertSee('Proof waiting to be checked')->assertSee('GC-9')->assertSee('129 days late')->assertSee('in 12 days');
 });
