@@ -3,6 +3,7 @@
     <div
         x-data="{
             kind: '', url: '', name: '', loading: false, failed: false, files: [], at: 0, viewer: null, blob: null, copied: false, text: '', turn: 0,
+            zoom: 1, fit: { w: 0, h: 0 }, drag: null, pointers: new Map(), pinch: null,
             init() {
                 document.addEventListener('click', (e) => {
                     const link = e.target.closest?.('a[data-preview]')
@@ -25,13 +26,70 @@
                     if (! this.kind || e.target.closest?.('.cm-editor, input, textarea')) return
                     if (e.key === 'ArrowRight') this.go(this.at + 1)
                     if (e.key === 'ArrowLeft') this.go(this.at - 1)
+                    if (e.key === '+' || e.key === '=') this.zoomBy(1.25)
+                    if (e.key === '-') this.zoomBy(0.8)
+                    if (e.key === '0') this.setZoom(1)
                 })
             },
             clear() {
                 this.turn++
                 this.viewer?.destroy(); this.viewer = null
                 if (this.blob) URL.revokeObjectURL(this.blob)
-                this.blob = null; this.kind = ''; this.text = ''; this.failed = false
+                this.blob = null; this.kind = ''; this.text = ''; this.failed = false; this.zoom = 1; this.pointers.clear(); this.pinch = null; this.drag = null
+            },
+            canZoom() { return (this.kind === 'image' || this.kind === 'text') && ! this.failed },
+            limits() { return this.kind === 'text' ? [0.5, 3] : [1, 8] },
+            zoomBy(factor, at = null) { this.setZoom(this.zoom * factor, at) },
+            /** Images grow from their fitted size, keeping the spot under the pointer in place. Text just gets bigger. */
+            setZoom(value, at = null) {
+                if (! this.canZoom()) return
+                const [min, max] = this.limits()
+                const next = Math.min(max, Math.max(min, Math.round(value * 100) / 100))
+                const before = this.zoom
+                if (next === before) return
+                this.zoom = next
+                if (this.kind === 'text') { this.viewer?.zoom(next); return }
+                const pan = this.$root.querySelector('.fp-pan')
+                if (! pan) return
+                const box = pan.getBoundingClientRect()
+                const x = at ? at.x - box.left : box.width / 2
+                const y = at ? at.y - box.top : box.height / 2
+                const cx = (pan.scrollLeft + x) / before, cy = (pan.scrollTop + y) / before
+                this.$nextTick(() => { pan.scrollLeft = cx * next - x; pan.scrollTop = cy * next - y })
+            },
+            measure(img) { if (this.zoom === 1) this.fit = { w: img.clientWidth, h: img.clientHeight } },
+            wheel(e) {
+                // A trackpad pinch arrives as a wheel with Ctrl held. Otherwise the wheel scrolls a zoomed picture.
+                if (! e.ctrlKey && ! e.metaKey && this.zoom > 1) return
+                e.preventDefault()
+                this.zoomBy(e.deltaY < 0 ? 1.15 : 1 / 1.15, { x: e.clientX, y: e.clientY })
+            },
+            down(e) {
+                this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+                e.currentTarget.setPointerCapture(e.pointerId)
+                if (this.pointers.size === 2) {
+                    const [a, b] = [...this.pointers.values()]
+                    this.pinch = { distance: Math.hypot(a.x - b.x, a.y - b.y), zoom: this.zoom }
+                    this.drag = null
+                } else if (this.zoom > 1) {
+                    this.drag = { x: e.clientX, y: e.clientY, left: e.currentTarget.scrollLeft, top: e.currentTarget.scrollTop }
+                }
+            },
+            move(e) {
+                if (! this.pointers.has(e.pointerId)) return
+                this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+                if (this.pinch && this.pointers.size === 2) {
+                    const [a, b] = [...this.pointers.values()]
+                    this.setZoom(this.pinch.zoom * Math.hypot(a.x - b.x, a.y - b.y) / this.pinch.distance, { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 })
+                } else if (this.drag) {
+                    e.currentTarget.scrollLeft = this.drag.left - (e.clientX - this.drag.x)
+                    e.currentTarget.scrollTop = this.drag.top - (e.clientY - this.drag.y)
+                }
+            },
+            up(e) {
+                this.pointers.delete(e.pointerId)
+                if (this.pointers.size < 2) this.pinch = null
+                if (! this.pointers.size) this.drag = null
             },
             start(name, kind, url) {
                 this.clear()
@@ -75,9 +133,24 @@
             .fp-code { position: absolute; inset: 0; text-align: left; }
             .fp-bar { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .75rem; align-items: center; }
             .fp-bar .fp-gap { margin-left: auto; }
+            /* A zoomed picture scrolls inside the stage, and is dragged around. */
+            .fp-pan { position: absolute; inset: 0; overflow: auto; display: flex; touch-action: none; cursor: zoom-in; user-select: none; }
+            .fp-pan.fp-zoomed { cursor: grab; }
+            .fp-pan.fp-dragging { cursor: grabbing; }
+            .fp-pan > img { margin: auto; max-width: 100%; max-height: 100%; object-fit: contain; background: #fff; -webkit-user-drag: none; }
+            .fp-pan.fp-zoomed > img { max-width: none; max-height: none; flex-shrink: 0; }
+            .fp-zoom { display: inline-flex; align-items: center; gap: .25rem; }
+            .fp-zoom button.fp-level { min-width: 3.25rem; font-size: .8125rem; font-variant-numeric: tabular-nums; opacity: .8; }
         </style>
         <div class="fp-stage">
-            <template x-if="kind === 'image' && ! failed"><img x-bind:src="url" x-bind:alt="name" x-on:error="failed = true"></template>
+            <template x-if="kind === 'image' && ! failed">
+                <div class="fp-pan" x-bind:class="{ 'fp-zoomed': zoom > 1, 'fp-dragging': drag }"
+                    x-on:wheel="wheel($event)" x-on:pointerdown="down($event)" x-on:pointermove="move($event)" x-on:pointerup="up($event)" x-on:pointercancel="up($event)"
+                    x-on:dblclick="zoom > 1 ? setZoom(1) : setZoom(2.5, { x: $event.clientX, y: $event.clientY })">
+                    <img x-bind:src="url" x-bind:alt="name" x-on:error="failed = true" x-on:load="measure($el)" draggable="false"
+                        x-bind:style="zoom > 1 && fit.w ? `width:${fit.w * zoom}px;height:${fit.h * zoom}px` : ''">
+                </div>
+            </template>
             <template x-if="kind === 'video' && blob"><video x-bind:src="blob" controls></video></template>
             <template x-if="kind === 'pdf' && blob"><iframe x-bind:src="blob" x-bind:title="name"></iframe></template>
             <div class="fp-code" x-ref="code" x-show="kind === 'text' && ! failed"></div>
@@ -89,6 +162,11 @@
             <x-filament::button color="gray" size="sm" icon="heroicon-m-chevron-right" icon-position="after" x-show="files.length > 1" x-bind:disabled="at >= files.length - 1" x-on:click="go(at + 1)">Next</x-filament::button>
             <span x-show="files.length > 1" x-text="`${at + 1} of ${files.length}`" style="font-size:.875rem;opacity:.7"></span>
             <span class="fp-gap"></span>
+            <span class="fp-zoom" x-cloak x-show="canZoom()">
+                <x-filament::icon-button color="gray" icon="heroicon-m-magnifying-glass-minus" label="Zoom out" x-bind:disabled="zoom <= limits()[0]" x-on:click="zoomBy(0.8)" />
+                <button type="button" class="fp-level" title="Back to normal size" x-on:click="setZoom(1)" x-text="`${Math.round(zoom * 100)}%`">100%</button>
+                <x-filament::icon-button color="gray" icon="heroicon-m-magnifying-glass-plus" label="Zoom in" x-bind:disabled="zoom >= limits()[1]" x-on:click="zoomBy(1.25)" />
+            </span>
             <x-filament::button color="gray" size="sm" icon="heroicon-m-magnifying-glass" x-show="kind === 'text'" x-on:click="viewer?.search()">Find</x-filament::button>
             <x-filament::button color="gray" size="sm" icon="heroicon-m-clipboard" x-show="kind === 'text'" x-on:click="copy()"><span x-text="copied ? 'Copied' : 'Copy'">Copy</span></x-filament::button>
             <x-filament::button tag="a" size="sm" icon="heroicon-m-arrow-down-tray" x-show="url" x-bind:href="url" x-bind:download="name">Download</x-filament::button>

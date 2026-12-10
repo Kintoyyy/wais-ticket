@@ -6,6 +6,7 @@ use Filament\Auth\Pages\EditProfile;
 use Filament\Forms\Components\FileUpload;
 use Filament\Schemas\Components\Component;
 use Filament\Schemas\Components\Section;
+use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
 use Filament\Support\Enums\Width;
 
@@ -29,14 +30,22 @@ class Profile extends EditProfile
         ]);
     }
 
-    /** Only asked for when they type a new one. */
+    /** All three boxes show at once. They're only required when a new password is typed. */
     protected function passwordSection(): Section
     {
-        return Section::make('Password')->icon('heroicon-o-key')->description('Leave it empty to keep your current password.')->columns(2)->collapsible()->schema([
-            $this->getPasswordFormComponent(),
-            $this->getPasswordConfirmationFormComponent(),
-            $this->getCurrentPasswordFormComponent()->columnSpanFull(),
-        ]);
+        $changing = fn (Get $get): bool => filled($get('password'));
+
+        return Section::make('Password')->icon('heroicon-o-key')->collapsible()->collapsed()
+            ->description('To change it, enter your current password, then the new one twice. Leave them empty to keep it.')
+            ->columns(2)->schema([
+                $this->getCurrentPasswordFormComponent()->label('Current password')->belowContent(null)->columnSpanFull()
+                    ->visible(true)->nullable()
+                    // Also needed to change the email address.
+                    ->required(fn (Get $get): bool => $changing($get) || $get('email') !== $this->getUser()->getAttributeValue('email')),
+                $this->getPasswordFormComponent()->label('New password'),
+                $this->getPasswordConfirmationFormComponent()->label('Confirm new password')
+                    ->visible(true)->required($changing),
+            ]);
     }
 
     /** Filament's two-step section, said plainly to be optional unless the team must use it. */

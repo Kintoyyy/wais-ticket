@@ -77,7 +77,7 @@ export function isRouterOs(name, text) {
     return /\.rsc$/i.test(name) || /^#.*\bRouterOS\b/m.test(text.slice(0, 500));
 }
 
-/** @returns {{search: () => void, destroy: () => void}} */
+/** @returns {{search: () => void, zoom: (scale: number) => void, destroy: () => void}} */
 export function show(parent, text, { name = '', diff = false } = {}) {
     const dark = document.documentElement.classList.contains('dark');
     const view = new EditorView({
@@ -94,5 +94,10 @@ export function show(parent, text, { name = '', diff = false } = {}) {
         }),
     });
 
-    return { search: () => openSearchPanel(view), destroy: () => view.destroy() };
+    return {
+        search: () => openSearchPanel(view),
+        // Bigger or smaller text. The theme's 13px is 1.
+        zoom: (scale) => { view.dom.style.fontSize = `${13 * scale}px`; view.requestMeasure(); },
+        destroy: () => view.destroy(),
+    };
 }

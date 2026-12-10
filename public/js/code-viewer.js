@@ -10500,6 +10500,9 @@ function Sd(e, t, { name: n = "", diff: r = !1 } = {}) {
 	});
 	return {
 		search: () => sd(a),
+		zoom: (e) => {
+			a.dom.style.fontSize = `${13 * e}px`, a.requestMeasure();
+		},
 		destroy: () => a.destroy()
 	};
 }

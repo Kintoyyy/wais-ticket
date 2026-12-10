@@ -26,7 +26,7 @@ class StaffProfile extends Profile
                 $this->getEmailFormComponent(),
                 self::mobileField(),
             ]),
-            Section::make('Getting paid')->icon('heroicon-o-banknotes')->description('Printed on bills for retainers and projects paid to you.')->collapsible()->schema([
+            Section::make('Getting paid')->icon('heroicon-o-banknotes')->description('Printed on bills for retainers and projects paid to you.')->collapsible()->collapsed()->schema([
                 Textarea::make('payment_details')->label('How companies pay me')->rows(3)->maxLength(1000)
                     ->placeholder("GCash 0917 123 4567, Juan D.\nBPI Savings 1234 5678 90"),
                 WaysToPay::field('ways_to_pay'),
