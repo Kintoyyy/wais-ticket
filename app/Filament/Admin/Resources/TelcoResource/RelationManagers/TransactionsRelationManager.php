@@ -38,6 +38,8 @@ class TransactionsRelationManager extends RelationManager
 
     protected static ?string $title = 'Payments';
 
+    protected static string|\BackedEnum|null $icon = 'heroicon-o-banknotes';
+
     /** @var ?array{balance: int, overdue: int, status: PaymentStatus, unpaid: array<int, int>, accounts: array<string, array{balance: int, overdue: int}>} */
     private ?array $account = null;
 

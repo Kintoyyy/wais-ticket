@@ -236,6 +236,38 @@ class Assistant
         return [...$result, 'checked' => $assets->count()];
     }
 
+    /**
+     * Writes one person's morning briefing from what happened and what is waiting.
+     *
+     * @param  array<string, mixed>  $facts
+     * @return array{headline: string, summary: string, todo: list<string>, watch: list<string>}
+     *
+     * @throws AiException
+     */
+    public function brief(array $facts): array
+    {
+        return $this->ask(
+            'Write the morning briefing for one person on our team, who reads it at the start of the working day. "mine" is about them; the rest is everyone\'s. '
+            .'headline is one sentence on the most important thing today. summary is 2 to 4 sentences on how the networks are and what changed since "since". '
+            .'todo is up to 6 things to do today, most urgent first, each naming the ticket number, company or device. '
+            .'watch is up to 4 things to keep an eye on that need no action yet. Leave a list empty rather than pad it.',
+            $facts,
+            [
+                'headline' => ['type' => 'string'],
+                'summary' => ['type' => 'string'],
+                'todo' => ['type' => 'array', 'items' => ['type' => 'string']],
+                'watch' => ['type' => 'array', 'items' => ['type' => 'string']],
+            ],
+            timeout: 90,
+        );
+    }
+
+    /** The text written about tickets and devices, made safe to send. */
+    public function safe(?string $text): ?string
+    {
+        return $this->clean($text);
+    }
+
     public function checkable(Telco $telco): Builder
     {
         return Asset::where('telco_id', $telco->id)->whereNull('archived_at');

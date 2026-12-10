@@ -43,6 +43,12 @@ return [
         'check_at' => '07:00',
     ],
 
+    /** Our Cloudflare account, for every company's domains and tunnels. Read only. */
+    'cloudflare' => [
+        'token' => env('CLOUDFLARE_API_TOKEN'),
+        'account_id' => env('CLOUDFLARE_ACCOUNT_ID'),
+    ],
+
     'telegram' => [
         'bot_token' => env('TELEGRAM_BOT_TOKEN'),
     ],

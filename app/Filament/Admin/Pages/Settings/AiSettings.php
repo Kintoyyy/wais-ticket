@@ -47,6 +47,10 @@ class AiSettings extends SettingsPage
                     ->helperText('Sent with every request, so leave out passwords.')
                     ->aiGuide('Instructions for an AI that sums up tickets and checks devices for our support team. One short instruction per line, written as a command.'),
             ]),
+            Section::make('Morning briefing')->description('Each working day, those of our team who turn it on (on the Morning briefing page) get their tickets, how the networks are and what changed, with a summary and to-do list written by the AI. Without AI help it still lists the facts.')->schema([
+                TextInput::make('support.briefing.at')->label('Send it at')->type('time')->required()->rule('date_format:H:i')
+                    ->helperText('Only on the working days set in Ticket Rules, and never on Holidays.'),
+            ]),
             Section::make('Daily device check')->visible($on)->columns(2)->schema([
                 Toggle::make('services.ai.daily_check')->label('Check every company\'s devices each day')->live()->columnSpanFull(),
                 TextInput::make('services.ai.check_at')->label('At')->type('time')->required()->rule('date_format:H:i')->visible(fn (Get $get) => (bool) $get('services.ai.daily_check')),

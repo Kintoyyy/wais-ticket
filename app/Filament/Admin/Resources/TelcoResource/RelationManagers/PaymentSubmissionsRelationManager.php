@@ -22,6 +22,8 @@ class PaymentSubmissionsRelationManager extends RelationManager
 
     protected static ?string $title = 'Proof sent';
 
+    protected static string|\BackedEnum|null $icon = 'heroicon-o-document-check';
+
     public static function canViewForRecord(Model $ownerRecord, string $pageClass): bool
     {
         return auth()->user()?->can('viewAny', Transaction::class) ?? false;

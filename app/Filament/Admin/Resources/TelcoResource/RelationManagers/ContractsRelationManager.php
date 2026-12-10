@@ -21,6 +21,8 @@ class ContractsRelationManager extends RelationManager
 
     protected static ?string $title = 'Contract';
 
+    protected static string|\BackedEnum|null $icon = 'heroicon-o-document-text';
+
     public function isReadOnly(): bool
     {
         return false;

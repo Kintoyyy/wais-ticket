@@ -15,6 +15,8 @@ class AlertsRelationManager extends RelationManager
 
     protected static ?string $title = 'Alerts and faults';
 
+    protected static string|\BackedEnum|null $icon = 'heroicon-o-bell-alert';
+
     public static function getBadge(Model $ownerRecord, string $pageClass): ?string
     {
         return $ownerRecord->monitorAlerts()->unhandled()->count() ?: null;

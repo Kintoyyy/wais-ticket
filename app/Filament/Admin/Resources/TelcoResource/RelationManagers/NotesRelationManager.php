@@ -34,6 +34,8 @@ class NotesRelationManager extends RelationManager
 
     protected static ?string $title = 'Notes';
 
+    protected static string|\BackedEnum|null $icon = 'heroicon-o-pencil-square';
+
     public function isReadOnly(): bool
     {
         return false;

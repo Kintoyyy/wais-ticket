@@ -1,0 +1,125 @@
+<?php
+
+use App\Enums\Role;
+use App\Filament\Admin\Pages\Domains;
+use App\Filament\Admin\Resources\TelcoResource\Pages\ViewTelco;
+use App\Filament\Admin\Resources\TelcoResource\RelationManagers\DomainsRelationManager;
+use App\Models\CloudflareHostname;
+use App\Models\CloudflareTunnel;
+use App\Models\CloudflareZone;
+use App\Models\Telco;
+use App\Models\User;
+use App\Services\Cloudflare\CloudflareSync;
+use Filament\Facades\Filament;
+use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Http;
+
+use function Pest\Livewire\livewire;
+
+const TUNNEL = 'f70ff985-a4ef-4643-bbbc-4a0ed4fc8415';
+
+beforeEach(function () {
+    config(['app.require_staff_mfa' => false, 'services.cloudflare.token' => 'cf-token', 'services.cloudflare.account_id' => null]);
+    Http::preventStrayRequests();
+    Filament::setCurrentPanel('admin');
+    $this->admin = User::factory()->role(Role::Admin)->create();
+    $this->bits = Telco::factory()->create(['name' => 'Bits Fiber', 'code' => 'BITS']);
+    $this->records = [
+        ['id' => 'r1', 'type' => 'CNAME', 'name' => 'pve.bitsfiber.ph', 'content' => TUNNEL.'.cfargotunnel.com', 'proxied' => true],
+        ['id' => 'r2', 'type' => 'A', 'name' => 'mail.bitsfiber.ph', 'content' => '203.0.113.10', 'proxied' => false],
+        ['id' => 'r3', 'type' => 'TXT', 'name' => 'bitsfiber.ph', 'content' => 'v=spf1 -all'],
+        ['id' => 'r4', 'type' => 'CNAME', 'name' => 'nms.bitsfiber.ph', 'content' => TUNNEL.'.cfargotunnel.com', 'proxied' => true],
+    ];
+    $this->tunnelsStatus = 200;
+    $this->fake = fn () => Http::fake(function (Request $request) {
+        $path = parse_url($request->url(), PHP_URL_PATH);
+        $page = fn (array $items) => Http::response(['success' => true, 'result' => $items, 'result_info' => ['page' => 1, 'total_pages' => 1]]);
+
+        return match (true) {
+            $request->method() !== 'GET' => Http::response([], 405),
+            $request->header('Authorization')[0] !== 'Bearer cf-token' => Http::response(['success' => false], 401),
+            str_ends_with($path, '/accounts') => $page([['id' => 'acc1', 'name' => 'WAIS']]),
+            str_ends_with($path, '/zones') => $page([['id' => 'z1', 'name' => 'bitsfiber.ph', 'status' => 'active']]),
+            str_ends_with($path, '/zones/z1/dns_records') => $page($this->records),
+            str_ends_with($path, '/cfd_tunnel') => $this->tunnelsStatus === 200
+                ? $page([['id' => TUNNEL, 'name' => 'bits-core', 'status' => 'healthy', 'connections' => [[], []], 'remote_config' => true, 'conns_active_at' => now()->toIso8601String()]])
+                : Http::response(['success' => false], $this->tunnelsStatus),
+            str_contains($path, '/configurations') => Http::response(['success' => true, 'result' => ['config' => ['ingress' => [
+                ['hostname' => 'pve.bitsfiber.ph', 'service' => 'https://10.0.0.5:8006'],
+                ['hostname' => '*.bitsfiber.ph', 'service' => 'http://10.0.0.9:80'],
+                ['service' => 'http_status:404'],
+            ]]]]),
+            default => Http::response([], 404),
+        };
+    });
+});
+
+it('pulls every subdomain and works out the tunnel and service behind it', function () {
+    ($this->fake)();
+
+    $result = app(CloudflareSync::class)->run();
+
+    expect($result)->toMatchArray(['zones' => 1, 'hostnames' => 3, 'tunnels' => 1, 'error' => null]);
+    $pve = CloudflareHostname::firstWhere('name', 'pve.bitsfiber.ph');
+    expect($pve->tunnel->name)->toBe('bits-core')->and($pve->service)->toBe('https://10.0.0.5:8006')->and($pve->url())->toBe('https://pve.bitsfiber.ph')
+        ->and(CloudflareHostname::firstWhere('name', 'nms.bitsfiber.ph')->service)->toBe('http://10.0.0.9:80')
+        ->and(CloudflareHostname::firstWhere('name', 'mail.bitsfiber.ph'))->cloudflare_tunnel_id->toBeNull()->target()->toBe('203.0.113.10')
+        ->and(CloudflareTunnel::sole())->connectors->toBe(2)->statusLabel()->toBe('Up');
+    Http::assertNotSent(fn (Request $request) => $request->method() !== 'GET');
+
+    // Gone from Cloudflare, gone here.
+    $this->records = array_slice($this->records, 0, 2);
+    app(CloudflareSync::class)->run();
+    expect(CloudflareHostname::pluck('name')->sort()->values()->all())->toBe(['mail.bitsfiber.ph', 'pve.bitsfiber.ph']);
+});
+
+it('still lists domains when the token cannot read tunnels', function () {
+    $this->tunnelsStatus = 403;
+    ($this->fake)();
+
+    $result = app(CloudflareSync::class)->run();
+
+    expect($result['hostnames'])->toBe(3)->and($result['warnings'][0])->toContain('Cloudflare Tunnel: Read')
+        ->and(CloudflareHostname::whereNotNull('cloudflare_tunnel_id')->count())->toBe(0);
+});
+
+it('links subdomains to a company through their tunnel or domain, unless picked by hand', function () {
+    ($this->fake)();
+    app(CloudflareSync::class)->run();
+    $other = Telco::factory()->create(['name' => 'Islanet']);
+    $this->actingAs($this->admin);
+
+    livewire(Domains::class)->mountAction('link')
+        ->assertActionDataSet(['tunnels' => [CloudflareTunnel::sole()->id => $this->bits->id], 'zones' => [CloudflareZone::sole()->id => $this->bits->id]])
+        ->setActionData(['tunnels' => [CloudflareTunnel::sole()->id => $this->bits->id], 'zones' => [CloudflareZone::sole()->id => $other->id]])
+        ->callMountedAction();
+
+    expect(CloudflareHostname::firstWhere('name', 'pve.bitsfiber.ph')->telco_id)->toBe($this->bits->id)
+        ->and(CloudflareHostname::firstWhere('name', 'mail.bitsfiber.ph')->telco_id)->toBe($other->id);
+
+    $mail = CloudflareHostname::firstWhere('name', 'mail.bitsfiber.ph');
+    livewire(Domains::class)->callTableAction('company', $mail, ['telco_id' => $this->bits->id]);
+    app(CloudflareSync::class)->run();
+    expect($mail->fresh())->telco_id->toBe($this->bits->id)->telco_picked->toBeTrue();
+
+    livewire(DomainsRelationManager::class, ['ownerRecord' => $this->bits, 'pageClass' => ViewTelco::class])
+        ->assertCanSeeTableRecords(CloudflareHostname::where('telco_id', $this->bits->id)->get())->assertSee('https://10.0.0.5:8006')->assertSee('bits-core');
+});
+
+it('suggests the company a tunnel or domain is named after', function () {
+    $telcos = collect([$this->bits, Telco::factory()->create(['name' => 'Islanet Telecom', 'code' => 'ISL'])]);
+
+    expect(Domains::suggest('bits-core-tunnel', $telcos))->toBe($this->bits->id)
+        ->and(Domains::suggest('islanet.ph', $telcos))->toBe($telcos[1]->id)
+        ->and(Domains::suggest('office', $telcos))->toBeNull();
+});
+
+it('is for our team only, and only admins change it', function () {
+    ($this->fake)();
+    app(CloudflareSync::class)->run();
+
+    $this->actingAs(User::factory()->role(Role::Agent)->create());
+    livewire(Domains::class)->assertSuccessful()->assertActionHidden('link')->assertActionHidden('sync')->assertSee('pve.bitsfiber.ph');
+
+    $this->actingAs(User::factory()->forTelco($this->bits, Role::TelcoManager)->create())->get(Domains::getUrl())->assertForbidden();
+});

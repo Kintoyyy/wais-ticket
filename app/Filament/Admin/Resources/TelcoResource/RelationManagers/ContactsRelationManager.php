@@ -22,6 +22,8 @@ class ContactsRelationManager extends RelationManager
 
     protected static ?string $title = 'Contacts';
 
+    protected static string|\BackedEnum|null $icon = 'heroicon-o-users';
+
     public function isReadOnly(): bool
     {
         return false;

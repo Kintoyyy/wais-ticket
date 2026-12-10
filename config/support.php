@@ -45,6 +45,9 @@ return [
     'monthly_reports' => true,
     'payment_reminders' => true,
 
+    // Each working morning, those of our team who turn it on get a summary of their day. Written by the AI when it is on.
+    'briefing' => ['at' => '07:30'],
+
     // How long the audit log keeps what people did.
     'audit' => ['keep_days' => 365],
 

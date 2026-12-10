@@ -1,9 +1,11 @@
 <?php
 
 use App\Jobs\PollLibreNmsAlerts;
+use App\Jobs\SyncCloudflare;
 use App\Jobs\SyncLibreNmsDevices;
 use App\Models\AuditLog;
 use App\Models\LibrenmsConnection;
+use App\Services\Cloudflare\CloudflareClient;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Schedule;
 
@@ -15,6 +17,8 @@ Schedule::command('tickets:check-sla')->everyMinute()->withoutOverlapping(2);
 Schedule::command('reports:make')->monthlyOn(1, '06:00')->timezone(config('app.display_timezone'))->when(fn () => config('support.monthly_reports'));
 Schedule::command('payments:check')->dailyAt('08:00')->timezone(config('app.display_timezone'))->withoutOverlapping(30);
 Schedule::command('devices:check')->dailyAt(config('services.ai.check_at'))->timezone(config('app.display_timezone'))->when(fn () => config('services.ai.daily_check'));
+Schedule::job(new SyncCloudflare)->hourlyAt(17)->when(fn () => CloudflareClient::enabled());
+Schedule::command('briefing:send')->dailyAt(config('support.briefing.at'))->timezone(config('app.display_timezone'));
 Schedule::command('backup:run')->dailyAt(config('support.backup.at'))->timezone(config('app.display_timezone'));
 Schedule::call(fn () => Cache::forever('scheduler.ran_at', now()->timestamp))->name('scheduler:heartbeat')->everyMinute();
 

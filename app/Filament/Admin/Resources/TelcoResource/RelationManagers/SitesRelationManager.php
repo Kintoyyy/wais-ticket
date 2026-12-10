@@ -21,6 +21,8 @@ class SitesRelationManager extends RelationManager
 
     protected static ?string $title = 'Locations';
 
+    protected static string|\BackedEnum|null $icon = 'heroicon-o-map-pin';
+
     public function isReadOnly(): bool
     {
         return false;

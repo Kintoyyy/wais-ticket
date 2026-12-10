@@ -19,6 +19,8 @@ class AssetsRelationManager extends RelationManager
 
     protected static ?string $title = 'Devices';
 
+    protected static string|\BackedEnum|null $icon = 'heroicon-o-server-stack';
+
     public function isReadOnly(): bool
     {
         return false;

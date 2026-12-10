@@ -31,6 +31,8 @@ class RetainersRelationManager extends RelationManager
 
     protected static ?string $title = 'Retainers';
 
+    protected static string|\BackedEnum|null $icon = 'heroicon-o-arrow-path';
+
     /** @var ?array<string, array{balance: int, overdue: int}> */
     private ?array $accounts = null;
 

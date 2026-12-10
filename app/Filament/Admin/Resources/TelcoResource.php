@@ -207,7 +207,7 @@ class TelcoResource extends Resource
     {
         return [
             RM\NotesRelationManager::class, RM\ContactsRelationManager::class, RM\ContractsRelationManager::class,
-            RM\MaintenanceWindowsRelationManager::class, RM\AssetsRelationManager::class, RM\SitesRelationManager::class, RM\AlertsRelationManager::class, RM\TicketsRelationManager::class,
+            RM\MaintenanceWindowsRelationManager::class, RM\AssetsRelationManager::class, RM\DomainsRelationManager::class, RM\SitesRelationManager::class, RM\AlertsRelationManager::class, RM\TicketsRelationManager::class,
             RM\HistoryRelationManager::class,
             'payments' => RelationGroup::make('Billing', [
                 RM\TransactionsRelationManager::class, RM\ProjectsRelationManager::class, RM\RetainersRelationManager::class, RM\PaymentSubmissionsRelationManager::class,

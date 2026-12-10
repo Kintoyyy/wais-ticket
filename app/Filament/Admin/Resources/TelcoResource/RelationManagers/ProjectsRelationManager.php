@@ -33,6 +33,8 @@ class ProjectsRelationManager extends RelationManager
 
     protected static ?string $title = 'Projects';
 
+    protected static string|\BackedEnum|null $icon = 'heroicon-o-briefcase';
+
     /** @var ?array<int, int> */
     private ?array $unpaid = null;
 

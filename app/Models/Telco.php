@@ -139,4 +139,14 @@ class Telco extends Model
     {
         return $this->logo_path ? Storage::disk('public')->url($this->logo_path) : null;
     }
+
+    public function cloudflareHostnames(): HasMany
+    {
+        return $this->hasMany(CloudflareHostname::class);
+    }
+
+    public function cloudflareTunnels(): HasMany
+    {
+        return $this->hasMany(CloudflareTunnel::class);
+    }
 }

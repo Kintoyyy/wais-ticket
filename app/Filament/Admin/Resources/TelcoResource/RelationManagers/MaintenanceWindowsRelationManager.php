@@ -21,6 +21,8 @@ class MaintenanceWindowsRelationManager extends RelationManager
 
     protected static ?string $title = 'Maintenance';
 
+    protected static string|\BackedEnum|null $icon = 'heroicon-o-wrench-screwdriver';
+
     public function isReadOnly(): bool
     {
         return false;
