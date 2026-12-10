@@ -296,10 +296,7 @@ class AlertTicketService
     {
         $more = $alerts->count() - self::MOST_LISTED;
 
-        return $alerts->take(self::MOST_LISTED)->map(fn (MonitorAlert $a) => '• '.collect([
-            $a->asset?->name ?? "Device {$a->device_id}",
-            $a->asset?->ip ? "({$a->asset->ip})" : null,
-        ])->filter()->implode(' ').": {$a->rule_name}".($a->fault ? " ({$a->fault})" : ''))->implode("\n").($more > 0 ? "\n…and {$more} more" : '');
+        return $alerts->take(self::MOST_LISTED)->map(fn (MonitorAlert $a) => '• '.($a->asset?->traceName() ?? "Device {$a->device_id}").": {$a->rule_name}".($a->fault ? " ({$a->fault})" : ''))->implode("\n").($more > 0 ? "\n…and {$more} more" : '');
     }
 
     private function issueTypeFor(?Asset $asset, bool $mass): ?IssueType

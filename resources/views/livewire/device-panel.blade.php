@@ -5,7 +5,7 @@
                 <x-filament::badge :color="$asset->is_up ? 'success' : 'danger'" style="display:inline-flex">{{ $asset->is_up ? 'Up' : 'Down' }} at last sync</x-filament::badge>
             @endif
         </div>
-        @foreach (['IP' => $asset->ip, 'Model' => $asset->hardware, 'Version' => trim($asset->os.' '.$asset->version), 'Site' => $asset->site?->name, 'Notes' => $asset->notes] as $label => $value)
+        @foreach (['Description' => $asset->description, 'System name' => $asset->sys_name !== $asset->name ? $asset->sys_name : null, 'Hostname' => ! in_array($asset->hostname, [$asset->ip, $asset->name], true) ? $asset->hostname : null, 'IP' => $asset->ip, 'Model' => $asset->hardware, 'Version' => trim($asset->os.' '.$asset->version), 'Site' => $asset->site?->name, 'Notes' => $asset->notes] as $label => $value)
             @if (filled($value))<div><span style="opacity:.7">{{ $label }}:</span> {{ $value }}</div>@endif
         @endforeach
         @if ($live)

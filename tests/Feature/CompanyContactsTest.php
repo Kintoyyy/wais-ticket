@@ -83,3 +83,20 @@ it('invites the contacts the manager ticks, as people who can follow tickets', f
         ->and(User::where('telco_id', $this->telco->id)->count())->toBe(3);
     Notification::assertSentTo($jun, Invite::class);
 });
+
+it('puts the manager first, and links people of theirs who already sign in instead of inviting them', function () {
+    Notification::fake();
+    $staffer = User::factory()->forTelco($this->telco)->create(['email' => 'esteban@newco.test']);
+    $this->actingAs($this->manager);
+
+    livewire(AddContacts::class)->assertSet('data.contacts', fn (array $contacts) => collect($contacts)->first()['email'] === $this->manager->email)
+        ->set('data.contacts', [
+            ($this->person)($this->manager->name, ['invite' => true, 'email' => strtoupper($this->manager->email)]),
+            ($this->person)('Emmanuel', ['invite' => true, 'manager' => true, 'email' => 'Esteban@newco.test']),
+        ])->call('save')->assertHasNoFormErrors();
+
+    expect($this->telco->contacts()->count())->toBe(2)
+        ->and($staffer->fresh()->role)->toBe(Role::TelcoManager)
+        ->and(User::where('telco_id', $this->telco->id)->count())->toBe(2);
+    Notification::assertNothingSentTo($staffer, Invite::class);
+});

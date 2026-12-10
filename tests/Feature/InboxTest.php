@@ -224,11 +224,12 @@ it('replies to one or to all', function (bool $all, array $cc) {
 })->with([[false, []], [true, ['boss@islanet.test', 'noc@islanet.test']]]);
 
 it('sends a new email', function () {
+    $this->agent->update(['job_title' => 'Network Engineer']);
     livewire(Inbox::class)->callAction('compose', ['to' => ['not an address'], 'subject' => 'Hi', 'body' => 'x'])->assertHasActionErrors();
     expect(($this->sent)('/drafts'))->toBe([]);
 
     livewire(Inbox::class)->callAction('compose', ['to' => ['bob@example.com'], 'subject' => 'Hi', 'body' => 'Hello'])->assertHasNoActionErrors()->assertNotified('Sent to bob@example.com');
-    expect(($this->sent)('/drafts')[0])->to->toBe(['bob@example.com'])->subject->toBe('Hi')->text->toStartWith('Hello')->toEndWith("— {$this->agent->name}\nWais Ticket")
+    expect(($this->sent)('/drafts')[0])->to->toBe(['bob@example.com'])->subject->toBe('Hi')->text->toStartWith('Hello')->toEndWith("— {$this->agent->name}\nNetwork Engineer")
         ->and(($this->sent)('/drafts/'.OTHER.'/send'))->toHaveCount(1);
     Http::assertSent(fn (Request $request) => str_ends_with($request->url(), '/send') && $request->hasHeader('Idempotency-Key'));
 });

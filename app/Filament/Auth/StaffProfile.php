@@ -19,6 +19,7 @@ class StaffProfile extends Profile
         return $schema->components([
             self::pictureField(),
             $this->getNameFormComponent(),
+            self::jobTitleField(),
             $this->getEmailFormComponent(),
             self::mobileField(),
             Textarea::make('payment_details')->label('How companies pay me')->rows(3)->maxLength(1000)
@@ -56,6 +57,14 @@ class StaffProfile extends Profile
         unset($data['emails']);
 
         return parent::mutateFormDataBeforeSave($data);
+    }
+
+    /** Signs our emails to companies, under the name. */
+    public static function jobTitleField(): TextInput
+    {
+        return TextInput::make('job_title')->label('Job title')->maxLength(80)->placeholder('Network Engineer')
+            ->datalist(['Network Engineer', 'Systems Engineer', 'NOC Engineer', 'Server Administrator', 'Support Lead', 'Technical Support', 'Project Manager', 'Account Manager'])
+            ->helperText('Signs your emails to companies, under your name.');
     }
 
     /** Where urgent tickets are texted. */

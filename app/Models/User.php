@@ -22,7 +22,7 @@ use Illuminate\Notifications\Notifiable;
 use Illuminate\Support\Facades\Storage;
 
 // role, telco_id and is_active decide what a person can reach, so they are never mass assignable.
-#[Fillable(['name', 'email', 'password', 'phone', 'telegram_chat_id', 'is_available', 'avatar_path', 'muted_emails', 'payment_details'])]
+#[Fillable(['name', 'email', 'password', 'phone', 'telegram_chat_id', 'is_available', 'avatar_path', 'muted_emails', 'payment_details', 'job_title'])]
 #[Hidden(['password', 'remember_token', 'ntfy_topic', 'app_authentication_secret', 'app_authentication_recovery_codes'])]
 class User extends Authenticatable implements FilamentUser, HasAppAuthentication, HasAppAuthenticationRecovery, HasAvatar, MustVerifyEmail
 {
@@ -143,6 +143,12 @@ class User extends Authenticatable implements FilamentUser, HasAppAuthentication
     public function isTelcoUser(): bool
     {
         return $this->telco_id !== null && in_array($this->role, Role::telco(), true);
+    }
+
+    /** How our emails are signed: their job title, or the business when they have none. */
+    public function signature(): string
+    {
+        return "— {$this->name}\n".($this->job_title ?: config('app.name'));
     }
 
     public function isTelcoManager(): bool

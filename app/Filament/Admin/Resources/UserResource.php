@@ -4,6 +4,7 @@ namespace App\Filament\Admin\Resources;
 
 use App\Enums\Role;
 use App\Filament\Admin\Resources\UserResource\Pages;
+use App\Filament\Auth\StaffProfile;
 use App\Filament\Support\DeletePerson;
 use App\Models\Telco;
 use App\Models\User;
@@ -50,6 +51,7 @@ class UserResource extends Resource
                 ->visible(fn (Get $get) => $get('role') && ! $isStaff($get))
                 ->options(fn (?User $record) => Telco::where('is_active', true)->orWhere('id', $record?->telco_id)->orderBy('name')->pluck('name', 'id')),
             TextInput::make('phone')->tel()->maxLength(40),
+            StaffProfile::jobTitleField()->visible($isStaff)->helperText('Signs their emails to companies.'),
             TextInput::make('telegram_chat_id')->label('Telegram chat ID')->maxLength(40)->visible($isStaff)->helperText('Where their ticket alerts go.'),
             Toggle::make('is_active')->label('Can sign in')->default(true)->disabled(fn (?User $record) => $record?->is(auth()->user()) ?? false)->dehydrated(),
             Toggle::make('is_available')->label('Available for new tickets')->default(true)->visible($isStaff),

@@ -490,7 +490,7 @@ class Inbox extends Page
     /** Everything goes out from the support address, so it says which of us wrote it. */
     private function signed(string $body): string
     {
-        return rtrim($body)."\n\n— ".auth()->user()->name."\n".config('app.name');
+        return rtrim($body)."\n\n".auth()->user()->signature();
     }
 
     private function key(array $about): string

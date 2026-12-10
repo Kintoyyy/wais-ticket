@@ -50,7 +50,7 @@ class AssetResource extends Resource
 
     public static function getGloballySearchableAttributes(): array
     {
-        return ['name', 'hostname', 'ip'];
+        return ['name', 'hostname', 'sys_name', 'description', 'ip'];
     }
 
     public static function getGlobalSearchEloquentQuery(): Builder
@@ -91,6 +91,9 @@ class AssetResource extends Resource
                 TextEntry::make('telco.name')->label('Company')->url(fn (Asset $record) => TelcoResource::getUrl('view', ['record' => $record->telco_id])),
                 TextEntry::make('state')->label('Status')->badge()->state(fn (Asset $record) => self::state($record)[0])->color(fn (Asset $record) => self::state($record)[1]),
                 TextEntry::make('ip')->label('IP address')->placeholder('Not set')->copyable(),
+                TextEntry::make('hostname')->copyable()->visible(fn (Asset $record) => filled($record->hostname) && $record->hostname !== $record->ip),
+                TextEntry::make('sys_name')->label('System name')->copyable()->visible(fn (Asset $record) => filled($record->sys_name)),
+                TextEntry::make('description')->label('Description in LibreNMS')->visible(fn (Asset $record) => filled($record->description)),
                 TextEntry::make('site.name')->label('Site')->placeholder('Not set'),
                 TextEntry::make('os')->label('Type')->placeholder('Not set'),
                 TextEntry::make('hardware')->placeholder('Not set'),
@@ -131,7 +134,7 @@ class AssetResource extends Resource
             ->defaultSort('name')
             ->emptyStateHeading('No devices')->emptyStateDescription('Connect a company to LibreNMS and they are added automatically.')
             ->columns([
-                TextColumn::make('name')->searchable(['name', 'hostname', 'ip'])->sortable()->description(fn (Asset $record) => collect([$record->telco->code, $record->ip])->filter()->implode(' · ')),
+                TextColumn::make('name')->searchable(['name', 'hostname', 'sys_name', 'description', 'ip'])->sortable()->description(fn (Asset $record) => collect([$record->telco->code, $record->description, $record->ip])->filter()->implode(' · ')),
                 TextColumn::make('os')->label('Type')->visibleFrom('md'),
                 TextColumn::make('site.name')->visibleFrom('lg'),
                 TextColumn::make('recent_tickets_count')->label('Tickets, 12 months')->sortable()->visibleFrom('sm')

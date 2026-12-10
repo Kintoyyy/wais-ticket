@@ -6,6 +6,7 @@ use App\Enums\Role;
 use App\Filament\Support\ContactFields;
 use App\Models\User;
 use App\Services\People\UserAccounts;
+use Closure;
 use Filament\Actions\Action;
 use Filament\Facades\Filament;
 use Filament\Forms\Components\Checkbox;
@@ -20,7 +21,6 @@ use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
 use Filament\Support\Enums\Width;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Validation\Rule;
 
 /** A manager's first step: the people we should call at their company. */
 class AddContacts extends SimplePage
@@ -59,7 +59,16 @@ class AddContacts extends SimplePage
             return;
         }
 
-        $this->form->fill(['contacts' => array_fill(0, self::missing(Filament::auth()->user()), ['escalation_level' => 1])]);
+        // The manager filling this in is usually one of the people to call.
+        $user = Filament::auth()->user();
+        $isListed = $user->telco->contacts()->whereRaw('lower(email) = ?', [strtolower($user->email)])->exists();
+        $contacts = array_fill(0, self::missing($user), ['escalation_level' => 1]);
+
+        if (! $isListed) {
+            $contacts[0] = ['escalation_level' => 1, 'name' => $user->name, 'email' => $user->email, 'phone' => $user->phone];
+        }
+
+        $this->form->fill(['contacts' => $contacts]);
     }
 
     public function getSubheading(): string
@@ -91,18 +100,31 @@ class AddContacts extends SimplePage
                     ...array_map(fn ($field) => match ($field instanceof TextInput ? $field->getName() : null) {
                         // Without a number, a contact is no use at 2 AM.
                         'phone' => $field->required(),
-                        // The invite goes here, and it must not belong to someone who already signs in.
+                        // The invite goes here. Someone of theirs who already signs in is simply linked;
+                        // an address of anyone else's stays theirs.
                         'email' => $field->required(fn (Get $get): bool => (bool) $get('invite'))
-                            ->rules(fn (Get $get): array => $get('invite') ? [Rule::unique('users', 'email')] : [])
-                            ->validationMessages(['unique' => 'Someone already signs in with this email.']),
+                            ->rules(fn (Get $get): array => $get('invite') ? [fn (string $attribute, mixed $value, Closure $fail) => self::accountFor((string) $value) === false
+                                ? $fail('This email signs in for someone outside your company. Use another one, or leave the box unticked.') : null] : []),
                         default => $field,
                     }, ContactFields::make()),
                     Checkbox::make('invite')->label('Also invite them to sign in')->live()->columnSpanFull()
-                        ->helperText('They can then report and follow tickets for your company. We email them a link to choose a password. You can manage everyone who signs in later under Our staff.'),
+                        ->helperText('They can then report and follow tickets for your company. We email them a link to choose a password, unless they already sign in. You can manage everyone who signs in later under Our staff.'),
                     Checkbox::make('manager')->label('They can also add and remove your staff')->columnSpanFull()
                         ->visible(fn (Get $get): bool => (bool) $get('invite')),
                 ]),
         ]);
+    }
+
+    /** The account that signs in with this email: someone of this company, nobody (null), or someone else's (false). */
+    private static function accountFor(string $email): User|false|null
+    {
+        $account = User::withTrashed()->whereRaw('lower(email) = ?', [strtolower(trim($email))])->first();
+
+        return match (true) {
+            $account === null => null,
+            $account->telco_id === Filament::auth()->user()->telco_id && ! $account->trashed() => $account,
+            default => false,
+        };
     }
 
     public function content(Schema $schema): Schema
@@ -131,9 +153,19 @@ class AddContacts extends SimplePage
 
                 // The same address twice gets one account.
                 $email = strtolower((string) ($contact['email'] ?? ''));
-                if (($contact['invite'] ?? false) && $email !== '' && ! isset($invited[$email])) {
-                    $this->accounts->create(['name' => $contact['name'], 'email' => $contact['email'], 'phone' => $contact['phone'] ?? null, 'role' => ($contact['manager'] ?? false) ? Role::TelcoManager : Role::TelcoUser], $user);
+                if (! ($contact['invite'] ?? false) || $email === '' || isset($invited[$email])) {
+                    continue;
+                }
+
+                $existing = self::accountFor($email);
+                $role = ($contact['manager'] ?? false) ? Role::TelcoManager : Role::TelcoUser;
+
+                if ($existing === null) {
+                    $this->accounts->create(['name' => $contact['name'], 'email' => $contact['email'], 'phone' => $contact['phone'] ?? null, 'role' => $role], $user);
                     $invited[$email] = true;
+                } elseif ($existing && $role === Role::TelcoManager && ! $existing->isTelcoManager() && ! $existing->is($user)) {
+                    // Already signs in: only ever promoted here, never demoted.
+                    $this->accounts->update($existing, [...$existing->only(['name', 'email', 'phone']), 'role' => $role, 'is_active' => $existing->is_active], $user);
                 }
             }
 

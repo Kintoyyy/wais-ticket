@@ -144,7 +144,7 @@ class UserAccounts
             throw ValidationException::withMessages(['data.telco_id' => 'Choose which company this person works for.']);
         }
 
-        $user->fill(Arr::only($data, ['name', 'email', 'phone', 'telegram_chat_id', 'is_available']));
+        $user->fill(Arr::only($data, ['name', 'job_title', 'email', 'phone', 'telegram_chat_id', 'is_available']));
 
         // Nobody can lock themselves out or promote themselves.
         if (! $user->is($actor)) {

@@ -81,7 +81,7 @@ class CompanyTicketUpdate extends Notification implements ShouldQueue
             'opened' => "{$this->ticket->subject}\n\nWe'll let you know how it goes.",
             'resolved' => "If it still isn't working, {$again}. That opens it again.",
             'closed' => "{$this->ticket->subject}\nReason: {$this->ticket->close_reason?->getLabel()}\n\nIf you still need help, {$again}. That opens it again.",
-            default => "{$this->message?->body}\n\n— ".($this->message?->user?->name ?? config('app.name')),
+            default => "{$this->message?->body}\n\n".($this->message?->user?->isStaff() ? $this->message->user->signature() : '— '.($this->message?->user?->name ?? config('app.name'))),
         };
         $host = str(config('support.email'))->after('@')->value() ?: 'localhost';
 

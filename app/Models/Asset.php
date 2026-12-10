@@ -35,6 +35,18 @@ class Asset extends Model
     }
 
     /** Where to see it in the company's own LibreNMS. Inside a model, $this->connection is the database's. */
+    /**
+     * Everything that helps find the device: its name, its own name and description from LibreNMS, and its address.
+     * Such as "Core router · CCR-BULI, Buli core (core.isp.ph, 10.37.0.13)".
+     */
+    public function traceName(): string
+    {
+        $also = collect([$this->sys_name, $this->description])->filter()->reject(fn ($value) => $value === $this->name || $value === $this->ip || $value === $this->hostname)->unique();
+        $address = collect([$this->hostname, $this->ip])->filter()->reject(fn ($value) => $value === $this->name)->unique();
+
+        return $this->name.($also->isNotEmpty() ? ' · '.$also->implode(', ') : '').($address->isNotEmpty() ? ' ('.$address->implode(', ').')' : '');
+    }
+
     public function librenmsUrl(string $tab = ''): ?string
     {
         return $this->librenms_device_id ? $this->getRelationValue('connection')?->deviceUrl($this->librenms_device_id, $tab) : null;

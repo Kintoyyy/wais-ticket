@@ -513,3 +513,15 @@ it('shows 100 rows at first, and up to 500', function () {
 
     expect($table->getTableRecordsPerPage())->toBe(100)->and($table->getTable()->getPaginationPageOptions())->toContain(250, 500);
 });
+
+it('names a device by what people call it, and lists everything that traces it in the alert', function () {
+    $this->nms->device(1);
+    $this->nms->devices[1] = [...$this->nms->devices[1], 'hostname' => '10.37.0.13', 'ip' => '10.37.0.13', 'display' => '10.37.0.13', 'sysName' => 'CCR-BULI', 'purpose' => 'Buli core switch'];
+    $this->nms->raise(1);
+    ($this->sync)();
+    ($this->run)(5);
+    ($this->run)(5);
+
+    expect(Asset::sole())->name->toBe('CCR-BULI')->sys_name->toBe('CCR-BULI')->description->toBe('Buli core switch')
+        ->and(Ticket::sole()->description)->toContain('• CCR-BULI · Buli core switch (10.37.0.13): Device down');
+});

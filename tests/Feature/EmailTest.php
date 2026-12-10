@@ -208,13 +208,13 @@ it('tells an unverified address only that something happened', function () {
 });
 
 it('sends our replies from the support address, signed by whoever wrote them', function () {
-    $this->agent->update(['name' => 'Kent Oy']);
+    $this->agent->update(['name' => 'Kent Oy', 'job_title' => 'Systems Engineer']);
     $this->tickets->reply($this->ticket, $this->agent, 'Restarted the router', false, TicketSource::Staff);
 
     Notification::assertSentTo($this->sender, function (CompanyTicketUpdate $mail) {
         $message = $mail->toMail($this->sender);
 
-        return $message->from === ['support@wais.test', 'Kent Oy from '.config('mail.from.name')] && str_contains(strip_tags($message->render()), "Restarted the router\n\n— Kent Oy");
+        return $message->from === ['support@wais.test', 'Kent Oy from '.config('mail.from.name')] && str_contains(strip_tags($message->render()), "Restarted the router\n\n— Kent Oy\nSystems Engineer");
     });
 });
 

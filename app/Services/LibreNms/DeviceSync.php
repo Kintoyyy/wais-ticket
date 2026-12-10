@@ -73,8 +73,10 @@ class DeviceSync
                 [
                     'telco_id' => $connection->telco_id,
                     'site_id' => $sites['id'][(int) ($device['location_id'] ?? 0)] ?? $sites['name'][trim((string) ($device['location'] ?? ''))] ?? null,
-                    'name' => $this->text($device['display'] ?? null) ?? $this->text($device['sysName'] ?? null) ?? $hostname ?? "Device {$device['device_id']}",
+                    'name' => $this->nameOf($device, $hostname, $ip),
                     'hostname' => $hostname,
+                    'sys_name' => $this->text($device['sysName'] ?? null),
+                    'description' => $this->text($device['purpose'] ?? null),
                     'ip' => $ip,
                     'os' => $this->text($device['os'] ?? null),
                     'hardware' => $this->text($device['hardware'] ?? null),
@@ -114,6 +116,20 @@ class DeviceSync
         if ($matches->count() === 1) {
             $matches->first()->update(['librenms_connection_id' => $connection->id, 'librenms_device_id' => $deviceId]);
         }
+    }
+
+    /**
+     * The name people know a device by. A display name or system name that is only the address says nothing,
+     * so the next one is tried.
+     *
+     * @param  array<string, mixed>  $device
+     */
+    private function nameOf(array $device, ?string $hostname, ?string $ip): string
+    {
+        $isAddress = fn (?string $name) => $name === null || $name === $hostname || $name === $ip || filter_var($name, FILTER_VALIDATE_IP);
+
+        return collect([$this->text($device['display'] ?? null), $this->text($device['sysName'] ?? null)])->first(fn (?string $name) => ! $isAddress($name))
+            ?? $hostname ?? "Device {$device['device_id']}";
     }
 
     private function text(mixed $value): ?string
