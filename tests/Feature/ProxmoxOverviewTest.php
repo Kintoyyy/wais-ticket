@@ -79,3 +79,14 @@ it('is never shown to a company', function () {
 
     livewire(ProxmoxOverview::class, ['record' => $this->telco])->assertForbidden();
 });
+
+it('explains a token that can see the servers but no VMs', function () {
+    ToolConnection::query()->update(['base_url' => 'https://blind.test']);
+    Http::fake([
+        'blind.test/api2/json/cluster/resources' => Http::response(['data' => [['type' => 'node', 'node' => 'pve', 'status' => 'online']]]),
+        'blind.test/api2/json/cluster/tasks' => Http::response(['data' => []]),
+    ]);
+
+    livewire(ProxmoxOverview::class, ['record' => $this->telco])
+        ->assertSee(['No VMs or containers came back', "pveum acl modify / --tokens 'wais@pve!t' --roles PVEAuditor"], false);
+});

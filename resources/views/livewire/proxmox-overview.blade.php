@@ -41,7 +41,11 @@
         </div>
 
         @if ($guests->isEmpty())
-            <span class="wt-px-muted">No VMs or containers.</span>
+            <div>
+                <p style="font-weight:500">No VMs or containers came back.</p>
+                <p class="wt-px-muted">Proxmox only lists what the API token may see, so this token most likely can't see any. A token with "Privilege Separation" ticked doesn't get its user's permissions. To give it read-only access, run this on one Proxmox server, then press Refresh:</p>
+                <pre class="wt-px-log" style="margin-top:.5rem;user-select:all">pveum acl modify / --tokens '{{ $tokenId ?: 'user@realm!tokenname' }}' --roles PVEAuditor</pre>
+            </div>
         @else
             <div class="wt-px-scroll">
                 <table class="wt-px-table">

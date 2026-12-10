@@ -52,7 +52,7 @@ class ViewTelco extends ViewRecord
                 ])
                 ->action(fn (array $data, Telco $record, Action $action) => $this->saveConnection($record, $data, $action)),
             $this->toolAction(ToolConnection::OXIDIZED, 'Oxidized', OxidizedClient::class, 'Shows what changed on a router, on its tickets.', 'Username, if it has one', 'Password'),
-            $this->toolAction(ToolConnection::PROXMOX, 'Proxmox', ProxmoxClient::class, 'Shows VM health and the newest backup on tickets. Use a token that can only view (the PVEAuditor role).', 'Token ID, such as wais@pve!tickets', 'Token secret'),
+            $this->toolAction(ToolConnection::PROXMOX, 'Proxmox', ProxmoxClient::class, 'Shows VM and container health and task logs. Use a token that can only view: give the token itself the PVEAuditor role on /, since a token with Privilege Separation ticked does not get its user\'s permissions.', 'Token ID, such as wais@pve!tickets', 'Token secret'),
             EditAction::make(),
             Action::make('archive')->icon('heroicon-m-archive-box')->color('danger')->requiresConfirmation()
                 ->visible(fn (Telco $record) => $record->is_active && auth()->user()->can('archive', $record))

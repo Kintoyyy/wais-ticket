@@ -107,6 +107,10 @@ class ProxmoxOverview extends Component
             'checkedAt' => isset($data['at']) ? now()->setTimestamp($data['at']) : null,
             'guests' => $guests,
             'nodes' => collect($data['nodes'] ?? []),
+            // Proxmox leaves out what the token may not see, so an empty list usually means missing permissions.
+            'tokenId' => $guests->isEmpty() && ! isset($data['error'])
+                ? ToolConnection::where(['telco_id' => $this->telcoId, 'kind' => ToolConnection::PROXMOX])->value('username')
+                : null,
             'counts' => ['problem' => $guests->where('rank', 0)->count(), 'stopped' => $guests->where('rank', 1)->count(), 'running' => $guests->where('rank', 2)->count()],
             'tasks' => $shown,
             'filteredName' => $this->vmid ? ($names[$this->vmid] ?? "ID {$this->vmid}") : null,
