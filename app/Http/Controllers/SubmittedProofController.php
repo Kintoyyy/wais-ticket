@@ -14,7 +14,7 @@ class SubmittedProofController
     public function __invoke(PaymentSubmission $submission): StreamedResponse
     {
         $user = auth()->user();
-        abort_unless($user->can('viewAny', Transaction::class) || ($user->isTelcoManager() && $user->telco_id === $submission->telco_id && $user->canUseApp()), 403);
+        abort_unless($user->can('viewAny', Transaction::class) || ($user->isTelcoManager() && $user->telco_id === $submission->telco_id && $user->canUseApp() && $user->telco?->show_billing), 403);
 
         $disk = Storage::disk(Ledger::PROOF_DISK);
         abort_unless($disk->exists($submission->proof_path), 404);

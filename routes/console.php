@@ -2,6 +2,7 @@
 
 use App\Jobs\PollLibreNmsAlerts;
 use App\Jobs\SyncLibreNmsDevices;
+use App\Models\AuditLog;
 use App\Models\LibrenmsConnection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Schedule;
@@ -17,6 +18,7 @@ Schedule::command('devices:check')->dailyAt(config('services.ai.check_at'))->tim
 Schedule::command('backup:run')->dailyAt(config('support.backup.at'))->timezone(config('app.display_timezone'));
 Schedule::call(fn () => Cache::forever('scheduler.ran_at', now()->timestamp))->name('scheduler:heartbeat')->everyMinute();
 
+Schedule::command('model:prune', ['--model' => [AuditLog::class]])->dailyAt('03:30')->timezone(config('app.display_timezone'));
 Schedule::command('tickets:auto-close')->hourly()->withoutOverlapping();
 
 Schedule::call(function (): void {

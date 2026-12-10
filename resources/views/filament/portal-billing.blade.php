@@ -31,12 +31,32 @@
 
     @if ($payees)
         <x-filament::section heading="Where to pay" description="Write the bill number as the reference. Then send us the proof with the button at the top.">
-            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(16rem,1fr));gap:1rem">
+            @if ($instructions)
+                <div style="white-space:pre-line;margin-bottom:1rem;padding:.75rem 1rem;border-left:3px solid rgb(13 148 136);background:rgb(13 148 136 / .08);border-radius:.25rem;font-size:.875rem">{{ $instructions }}</div>
+            @endif
+            <div style="display:grid;gap:1.25rem">
                 @foreach ($payees as $payee)
-                    <div style="border:1px solid rgb(128 128 128 / .25);border-radius:.75rem;padding:1rem">
-                        <div style="font-weight:600">{{ $payee['name'] }}</div>
+                    <div>
+                        <div style="font-weight:600">Pay {{ $payee['name'] }}</div>
                         <div style="opacity:.7;font-size:.8125rem">For {{ implode(', ', $payee['for']) }}</div>
-                        <div style="white-space:pre-line;margin-top:.5rem;font-size:.875rem">{{ $payee['details'] ?? 'Ask us for their payment details.' }}</div>
+                        @if ($payee['ways'])
+                            <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(14rem,1fr));gap:.75rem;margin-top:.625rem">
+                                @foreach ($payee['ways'] as $way)
+                                    <div style="border:1px solid rgb(128 128 128 / .25);border-radius:.75rem;padding:.875rem;display:grid;gap:.5rem;justify-items:start">
+                                        <div><div style="font-weight:600">{{ $way['name'] }}</div>@if ($way['account'])<div style="font-size:.875rem;overflow-wrap:anywhere">{{ $way['account'] }}</div>@endif</div>
+                                        @if ($way['qr'])
+                                            @php($qrUrl = \Illuminate\Support\Facades\Storage::disk(\App\Filament\Support\WaysToPay::DISK)->url($way['qr']))
+                                            <a href="{{ $qrUrl }}" target="_blank" title="Open the QR code"><img src="{{ $qrUrl }}" alt="{{ $way['name'] }} QR code" style="width:11rem;height:11rem;object-fit:contain;background:#fff;border-radius:.5rem"></a>
+                                        @endif
+                                    </div>
+                                @endforeach
+                            </div>
+                        @endif
+                        @if ($payee['details'])
+                            <div style="white-space:pre-line;margin-top:.5rem;font-size:.875rem">{{ $payee['details'] }}</div>
+                        @elseif (! $payee['ways'])
+                            <div style="margin-top:.5rem;font-size:.875rem;opacity:.8">Ask us for their payment details.</div>
+                        @endif
                     </div>
                 @endforeach
             </div>

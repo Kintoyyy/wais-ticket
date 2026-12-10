@@ -6,6 +6,7 @@ use App\Filament\Admin\Resources\TelcoResource\Pages\ViewTelco;
 use App\Filament\Admin\Resources\TelcoResource\RelationManagers\PaymentSubmissionsRelationManager;
 use App\Filament\Admin\Resources\TelcoResource\RelationManagers\ProjectsRelationManager;
 use App\Filament\Admin\Resources\TelcoResource\RelationManagers\RetainersRelationManager;
+use App\Filament\Admin\Resources\TelcoResource\RelationManagers\TransactionsRelationManager;
 use App\Filament\Portal\Pages\Billing;
 use App\Models\PaymentSubmission;
 use App\Models\Project;
@@ -13,11 +14,13 @@ use App\Models\Telco;
 use App\Models\Transaction;
 use App\Models\User;
 use App\Notifications\BillNotice;
+use App\Notifications\DuesNotice;
 use App\Notifications\StaffAlert;
 use App\Services\Billing\Bills;
 use App\Services\Billing\Ledger;
 use Carbon\CarbonImmutable;
 use Filament\Facades\Filament;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Notifications\AnonymousNotifiable;
 use Illuminate\Support\Facades\Notification;
@@ -33,7 +36,7 @@ beforeEach(function () {
     config(['app.require_staff_mfa' => false, 'support.billing.payment_details' => 'BDO 0012 3456 7890']);
     Filament::setCurrentPanel('admin');
     $this->travelTo(CarbonImmutable::parse('2026-12-08 12:00', 'Asia/Manila'));
-    $this->telco = Telco::factory()->create(['billing_email' => 'accounting@bits.test']);
+    $this->telco = Telco::factory()->create(['billing_email' => 'accounting@bits.test', 'show_billing' => true]);
     $this->admin = User::factory()->role(Role::Admin)->create();
     $this->kent = User::factory()->role(Role::Agent)->create(['name' => 'Kent', 'payment_details' => 'GCash 0917 000 1111']);
     $this->manager = User::factory()->forTelco($this->telco, Role::TelcoManager)->create();
@@ -218,4 +221,107 @@ it('refuses proof from anyone but the company\'s managers, and for another compa
     expect(fn () => $this->ledger->submitProof($this->telco, $data, User::factory()->forTelco($this->telco)->create()))->toThrow(HttpException::class)
         ->and(fn () => $this->ledger->submitProof($this->telco, [...$data, 'for' => "project:{$foreign->id}"], $this->manager))->toThrow(ValidationException::class)
         ->and(fn () => $this->ledger->submitProof($this->telco, [...$data, 'proof_path' => 'attachments/x.png'], $this->manager))->toThrow(ValidationException::class);
+});
+
+it('loads the payments list for a company with a project but no retainer', function () {
+    $this->ledger->record($this->telco, TransactionType::Payment, ['amount' => 100000, 'occurred_on' => '2026-11-29', 'method' => 'cash'], $this->admin);
+    ($this->project)([['amount' => 136000, 'due_on' => '2027-01-29']]);
+    $this->actingAs($this->admin);
+
+    livewire(TransactionsRelationManager::class, ['ownerRecord' => $this->telco, 'pageClass' => ViewTelco::class])
+        ->assertOk()->assertSee('Server revamp: ₱36,000.00 owed');
+
+    Filament::setCurrentPanel('portal');
+    $this->actingAs($this->manager);
+    livewire(Billing::class)->assertOk()->assertSee('Server revamp');
+});
+
+it('lets an admin delete test entries, projects, retainers, or all billing, with their proof', function () {
+    Storage::disk('local')->put('payment-proofs/a.jpg', 'x');
+    $project = ($this->project)([['amount' => 1000, 'due_on' => '2027-01-29']]);
+    $retainer = $this->ledger->saveRetainer($this->telco, ['amount' => 500, 'cycle' => 'monthly', 'due_day' => 5, 'starts_on' => '2026-12-01'], $this->admin);
+    $payment = $this->ledger->record($this->telco, TransactionType::Payment, ['amount' => 100, 'occurred_on' => '2026-12-08', 'method' => 'cash', 'proof_path' => 'payment-proofs/a.jpg'], $this->admin);
+    $this->actingAs($this->admin);
+    $tab = fn () => livewire(TransactionsRelationManager::class, ['ownerRecord' => $this->telco, 'pageClass' => ViewTelco::class]);
+
+    $tab()->callTableAction('delete', $payment)->assertHasNoTableActionErrors();
+    expect(Transaction::find($payment->id))->toBeNull();
+    Storage::disk('local')->assertMissing('payment-proofs/a.jpg');
+
+    livewire(ProjectsRelationManager::class, ['ownerRecord' => $this->telco, 'pageClass' => ViewTelco::class])->callTableAction('delete', $project);
+    livewire(RetainersRelationManager::class, ['ownerRecord' => $this->telco, 'pageClass' => ViewTelco::class])->callTableAction('delete', $retainer);
+    expect(Project::count())->toBe(0)->and($this->telco->retainers()->count())->toBe(0)->and(Transaction::count())->toBe(0);
+
+    ($this->project)([['amount' => 1000, 'due_on' => '2027-01-29']]);
+    $this->ledger->submitProof($this->telco, ['amount' => 100, 'paid_on' => '2026-12-08', 'method' => 'cash', 'proof_path' => 'payment-proofs/b.jpg'], $this->manager);
+    $tab()->callTableAction('deleteAll', data: ['confirm' => 'nope'])->assertHasTableActionErrors(['confirm']);
+    expect(Transaction::count())->toBe(1);
+
+    $tab()->callTableAction('deleteAll', data: ['confirm' => $this->telco->code])->assertHasNoTableActionErrors();
+    expect(Transaction::count() + Project::count() + PaymentSubmission::count())->toBe(0);
+
+    expect(fn () => $this->ledger->deleteAllBilling($this->telco, User::factory()->role(Role::Supervisor)->create()))->toThrow(AuthorizationException::class);
+});
+
+it('keeps billing from a company until we turn it on', function () {
+    $this->telco->update(['show_billing' => false]);
+    $bill = ($this->project)([['amount' => 1000, 'due_on' => '2026-12-10']])->stages()->first();
+
+    expect(app(Bills::class)->sendDue())->toBe(['sent' => 0, 'reminded' => 0])
+        ->and(app(Bills::class)->send($bill))->toBeFalse()
+        ->and(fn () => $this->ledger->submitProof($this->telco, ['amount' => 1, 'paid_on' => '2026-12-08', 'method' => 'cash', 'proof_path' => 'payment-proofs/a.jpg'], $this->manager))->toThrow(HttpException::class);
+    Notification::assertNothingSent();
+
+    $this->actingAs($this->manager);
+    expect(Billing::canAccess())->toBeFalse();
+    $this->get(route('bills.pdf', $bill))->assertForbidden();
+    $this->actingAs($this->admin)->get(route('bills.pdf', $bill))->assertOk();
+});
+
+it('follows each company\'s own bill email settings', function () {
+    $project = ($this->project)([['amount' => 1000, 'due_on' => '2026-12-20']]);
+
+    $this->telco->update(['email_bills' => false]);
+    expect(app(Bills::class)->sendDue())->toBe(['sent' => 0, 'reminded' => 0]);
+
+    $this->telco->update(['email_bills' => true, 'bill_days_before' => 14]);
+    expect(app(Bills::class)->sendDue())->toBe(['sent' => 1, 'reminded' => 0])
+        ->and($project->stages()->first()->billed_at)->not->toBeNull();
+});
+
+it('shows where to pay, with QR codes and the company\'s instructions', function () {
+    Storage::fake('public');
+    Storage::disk('public')->put('payment-qr/gcash.png', base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII='));
+    $this->kent->update(['ways_to_pay' => [
+        ['name' => 'GCash', 'account' => 'Kent, 0917 000 1111', 'qr' => 'payment-qr/gcash.png'],
+        ['name' => 'BPI', 'account' => '1234 5678 90', 'qr' => '../.env'],
+    ]]);
+    $this->telco->update(['billing_instructions' => 'Use your company code as the reference.']);
+    $bill = ($this->project)([['amount' => 1000, 'due_on' => '2026-12-20']], ['payee_id' => $this->kent->id])->stages()->first();
+
+    expect(Ledger::waysToPay($this->kent->fresh()))->toBe([
+        ['name' => 'GCash', 'account' => 'Kent, 0917 000 1111', 'qr' => 'payment-qr/gcash.png'],
+        ['name' => 'BPI', 'account' => '1234 5678 90', 'qr' => null],
+    ]);
+    $this->actingAs($this->admin)->get(route('bills.pdf', $bill))->assertOk();
+
+    Filament::setCurrentPanel('portal');
+    $this->actingAs($this->manager);
+    livewire(Billing::class)->assertSee('Use your company code as the reference.')->assertSee('Pay Kent')
+        ->assertSee('Kent, 0917 000 1111')->assertSee('storage/payment-qr/gcash.png')->assertSee('1234 5678 90');
+});
+
+it('emails everything a company owes in one go, with the bills attached', function () {
+    ($this->project)([['amount' => 1000, 'due_on' => '2026-12-01'], ['amount' => 2000, 'due_on' => '2027-01-15']]);
+    $this->actingAs($this->admin);
+
+    livewire(TransactionsRelationManager::class, ['ownerRecord' => $this->telco, 'pageClass' => ViewTelco::class])
+        ->callTableAction('emailDues')->assertHasNoTableActionErrors()->assertNotified('Sent');
+
+    Notification::assertSentTo($this->manager, DuesNotice::class, function (DuesNotice $notice) {
+        $mail = $notice->toMail($this->manager);
+
+        return str_contains($mail->subject, '₱3,000.00, ₱1,000.00 overdue') && count($mail->rawAttachments) === 2
+            && str_contains($mail->viewData['body'], 'was due Dec 1, 2026');
+    });
 });

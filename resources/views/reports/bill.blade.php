@@ -45,9 +45,37 @@
     <h2>How to pay</h2>
     <div class="box together">
         <div>Pay to: <strong>{{ $payee }}</strong></div>
+        @if ($instructions)
+            <div style="white-space:pre-line;margin-top:4px">{{ $instructions }}</div>
+        @endif
         @if ($details)
             <div style="white-space:pre-line;margin-top:4px">{{ $details }}</div>
         @endif
         <div class="muted" style="margin-top:6px">Please write {{ $bill->billNumber() }} as the reference.</div>
     </div>
+    @if ($ways)
+        {{-- Two to a row. Tables, because the PDF maker has no flexbox or grid. --}}
+        <table class="together" style="margin-top:10px;border-collapse:separate;border-spacing:0 8px">
+            @foreach (array_chunk($ways, 2) as $row)
+                <tr>
+                    @foreach ($row as $way)
+                        <td style="width:50%;padding-right:10px">
+                            <table style="border:1px solid #d4d4d8;border-radius:8px"><tr>
+                                @php($image = $way['qr'] ? \Illuminate\Support\Facades\Storage::disk(\App\Filament\Support\WaysToPay::DISK)->get($way['qr']) : null)
+                                @php($mime = $image ? (new finfo(FILEINFO_MIME_TYPE))->buffer($image) : null)
+                                {{-- The PDF maker reads JPEG by itself; other images need PHP's GD extension. --}}
+                                @php($canShow = $mime === 'image/jpeg' || ($mime && extension_loaded('gd')))
+                                @if ($canShow)
+                                    <td style="width:110px;padding:8px"><img src="data:{{ $mime }};base64,{{ base64_encode($image) }}" style="width:100px;height:100px" alt=""></td>
+                                @endif
+                                <td style="padding:8px;vertical-align:middle"><div style="font-weight:bold;font-size:12px">{{ $way['name'] }}</div>@if ($way['account'])<div>{{ $way['account'] }}</div>@endif
+                                    @if ($image && ! $canShow)<div class="muted">QR code on your Billing page in the portal</div>@endif</td>
+                            </tr></table>
+                        </td>
+                    @endforeach
+                    @if (count($row) === 1)<td style="width:50%"></td>@endif
+                </tr>
+            @endforeach
+        </table>
+    @endif
 @endsection

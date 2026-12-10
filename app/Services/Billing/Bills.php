@@ -8,6 +8,7 @@ use App\Models\Telco;
 use App\Models\Transaction;
 use App\Models\User;
 use App\Notifications\BillNotice;
+use App\Notifications\DuesNotice;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Barryvdh\DomPDF\PDF as Document;
 use Illuminate\Support\Collection;
@@ -29,6 +30,7 @@ class Bills
         $payee = $bill->project?->payee ?? $bill->retainer?->payee;
 
         return Pdf::loadView('reports.bill', [
+            'ways' => Ledger::waysToPay($payee), 'instructions' => $telco->billing_instructions,
             'bill' => $bill, 'telco' => $telco, 'left' => $unpaid[$bill->id] ?? 0, 'unpaid' => $unpaid, 'today' => Ledger::today(),
             'issued' => $bill->billed_at ? Ledger::today()->setTimestamp($bill->billed_at->timestamp) : Ledger::today(),
             'stages' => $bill->project_id ? $bill->project->stages()->get() : null,
@@ -52,12 +54,12 @@ class Bills
             ->when(filled($telco->billing_email), fn (Collection $people) => $people->push($telco->billing_email));
     }
 
-    /** Emails one bill now. Says whether anyone was there to get it. */
+    /** Emails one bill now. Says whether anyone was there to get it. Only for companies we show billing to. */
     public function send(Transaction $bill, bool $isReminder = false): bool
     {
         $recipients = $this->recipients($bill->telco);
 
-        if ($recipients->isEmpty()) {
+        if ($recipients->isEmpty() || ! $bill->telco->show_billing) {
             return false;
         }
 
@@ -65,6 +67,36 @@ class Bills
         Notification::send($recipients->filter(fn ($r) => $r instanceof User), $notice);
         $recipients->filter(fn ($r) => is_string($r))->each(fn (string $address) => Notification::route('mail', $address)->notify($notice));
         $bill->update($isReminder ? ['company_reminded_on' => Ledger::today()] : ['billed_at' => now()]);
+
+        return true;
+    }
+
+    /**
+     * Every bill the company still owes something on, oldest due first.
+     *
+     * @return Collection<int, array{bill: Transaction, left: int, payee: ?User}>
+     */
+    public function dues(Telco $telco): Collection
+    {
+        $unpaid = $this->ledger->account($telco)['unpaid'];
+
+        return $telco->transactions->whereNull('voided_at')->where('type', TransactionType::Charge)
+            ->filter(fn (Transaction $bill) => ($unpaid[$bill->id] ?? 0) > 0)->sortBy([['due_on', 'asc'], ['id', 'asc']])->values()
+            ->map(fn (Transaction $bill) => ['bill' => $bill, 'left' => $unpaid[$bill->id], 'payee' => $bill->project?->payee ?? $bill->retainer?->payee]);
+    }
+
+    /** Emails everything they owe in one go, late and coming up. Says whether it went to anyone. */
+    public function sendDues(Telco $telco): bool
+    {
+        $recipients = $this->recipients($telco);
+
+        if ($recipients->isEmpty() || ! $telco->show_billing || $this->dues($telco->load('transactions'))->isEmpty()) {
+            return false;
+        }
+
+        $notice = new DuesNotice($telco);
+        Notification::send($recipients->filter(fn ($r) => $r instanceof User), $notice);
+        $recipients->filter(fn ($r) => is_string($r))->each(fn (string $address) => Notification::route('mail', $address)->notify($notice));
 
         return true;
     }
@@ -83,7 +115,7 @@ class Bills
             return $counts;
         }
 
-        $telcos = Telco::where('is_active', true)->whereHas('transactions', fn ($q) => $q->where('type', TransactionType::Charge)->whereNull('voided_at'))->with('transactions')->get();
+        $telcos = Telco::where('is_active', true)->where('show_billing', true)->where('email_bills', true)->whereHas('transactions', fn ($q) => $q->where('type', TransactionType::Charge)->whereNull('voided_at'))->with('transactions')->get();
 
         foreach ($telcos as $telco) {
             $unpaid = $this->ledger->account($telco)['unpaid'];
@@ -93,7 +125,7 @@ class Bills
                     continue;
                 }
 
-                if (! $bill->billed_at && $bill->due_on->lte($today->addDays((int) config('support.billing.days_before')))) {
+                if (! $bill->billed_at && $bill->due_on->lte($today->addDays($telco->bill_days_before ?? (int) config('support.billing.days_before')))) {
                     $counts['sent'] += (int) $this->send($bill);
                 } elseif ($bill->billed_at && $bill->due_on->lt($today) && (! $bill->company_reminded_on || $bill->company_reminded_on->lte($today->subDays(self::REMIND_EVERY_DAYS)))) {
                     $counts['reminded'] += (int) $this->send($bill, isReminder: true);

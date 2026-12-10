@@ -5,6 +5,7 @@ namespace App\Filament\Admin\Resources\TelcoResource\RelationManagers;
 use App\Enums\PaymentMethod;
 use App\Enums\PaymentStatus;
 use App\Enums\TransactionType;
+use App\Filament\Admin\Resources\TelcoResource;
 use App\Filament\Support\Improve;
 use App\Models\Project;
 use App\Models\Retainer;
@@ -83,11 +84,32 @@ class TransactionsRelationManager extends RelationManager
             ])
             ->headerActions([
                 $this->entryAction(TransactionType::Payment)->label('Record a payment')->icon('heroicon-m-plus'),
+                Action::make('emailDues')->label('Email what they owe')->icon('heroicon-m-envelope')->color('gray')
+                    ->visible(fn () => $this->getOwnerRecord()->show_billing && $this->account()['balance'] > 0)
+                    ->requiresConfirmation()->modalHeading('Email them what they owe?')
+                    ->modalDescription(fn () => 'One email listing every unpaid bill, late and coming up, with each PDF attached. It goes to '
+                        .(app(Bills::class)->recipients($this->getOwnerRecord())->map(fn ($r) => is_string($r) ? $r : $r->email)->implode(', ') ?: 'nobody yet: they have no manager with a confirmed email, and no billing email').'.')
+                    ->modalSubmitActionLabel('Send')
+                    ->action(fn () => app(Bills::class)->sendDues($this->getOwnerRecord())
+                        ? $this->done('Sent')
+                        : Notification::make()->warning()->title('Nobody to send it to')->body('Add a billing email on the company, or invite a manager.')->send()),
                 ActionGroup::make([
                     $this->entryAction(TransactionType::Charge)->label('Add a charge')->icon('heroicon-m-document-plus')->modalDescription('For a small one-off, or an old balance. Retainers add their own charges, and projects have their payments.'),
                     $this->entryAction(TransactionType::Discount)->label('Add a discount or correction')->icon('heroicon-m-receipt-percent')->modalDescription('Lowers what they owe, without a payment.'),
                     $this->entryAction(TransactionType::Refund)->label('Record a refund')->icon('heroicon-m-arrow-uturn-left')->modalDescription('Money you have already given back to them.'),
                     $this->statementAction(),
+                    Action::make('deleteAll')->label('Delete all billing')->icon('heroicon-m-trash')->color('danger')
+                        ->visible(fn () => auth()->user()->can('create', Transaction::class))
+                        ->modalHeading('Delete all billing for this company?')
+                        ->modalDescription('Every charge, payment, project, retainer and proof of payment is deleted for good, as if billing never started. Use it to clear out testing. To undo one mistake, cancel that entry instead.')
+                        ->modalSubmitActionLabel('Delete everything')
+                        ->schema([TextInput::make('confirm')->label(fn () => "Type {$this->getOwnerRecord()->code} to confirm")->required()
+                            ->in(fn () => [$this->getOwnerRecord()->code])->validationMessages(['in' => 'That is not the company\'s short code.'])])
+                        ->action(function (): void {
+                            app(Ledger::class)->deleteAllBilling($this->getOwnerRecord(), auth()->user());
+                            Notification::make()->success()->title('All billing deleted')->send();
+                            $this->redirect(TelcoResource::getUrl('view', ['record' => $this->getOwnerRecord(), 'relation' => 'payments']));
+                        }),
                 ]),
             ])
             ->recordActions([
@@ -95,7 +117,7 @@ class TransactionsRelationManager extends RelationManager
                     ->visible(fn (Transaction $record) => $record->type === TransactionType::Charge && ! $record->voided_at)
                     ->url(fn (Transaction $record) => route('bills.pdf', $record), shouldOpenInNewTab: true),
                 Action::make('emailBill')->label(fn (Transaction $record) => $record->billed_at ? 'Email again' : 'Email bill')->icon('heroicon-m-envelope')->color('gray')
-                    ->visible(fn (Transaction $record) => $record->type === TransactionType::Charge && ! $record->voided_at && ($this->account()['unpaid'][$record->id] ?? 0) > 0)
+                    ->visible(fn (Transaction $record) => $this->getOwnerRecord()->show_billing && $record->type === TransactionType::Charge && ! $record->voided_at && ($this->account()['unpaid'][$record->id] ?? 0) > 0)
                     ->requiresConfirmation()->modalHeading('Email this bill?')
                     ->modalDescription(fn (Transaction $record) => 'It goes to '.(app(Bills::class)->recipients($this->getOwnerRecord())->map(fn ($r) => is_string($r) ? $r : $r->email)->implode(', ') ?: 'nobody yet: they have no manager with a confirmed email, and no billing email').', with the PDF.')
                     ->action(function (Transaction $record): void {
@@ -114,6 +136,15 @@ class TransactionsRelationManager extends RelationManager
                     ->action(function (array $data, Transaction $record): void {
                         app(Ledger::class)->void($record, $data['reason'], auth()->user());
                         $this->done('Entry cancelled');
+                    }),
+                Action::make('delete')->iconButton()->icon('heroicon-m-trash')->color('danger')->tooltip('Delete for good')
+                    ->visible(fn () => auth()->user()->can('create', Transaction::class))
+                    ->requiresConfirmation()->modalHeading('Delete this entry for good?')
+                    ->modalDescription('It disappears from the list, the balance and every statement, with any proof sent for it. For entries made by mistake or while testing. Cancel it instead to keep a record.')
+                    ->modalSubmitActionLabel('Delete')
+                    ->action(function (Transaction $record): void {
+                        app(Ledger::class)->deleteEntry($record, auth()->user());
+                        $this->done('Entry deleted');
                     }),
             ]);
     }
@@ -175,7 +206,7 @@ class TransactionsRelationManager extends RelationManager
     {
         $accounts = $this->account()['accounts'];
         $telco = $this->getOwnerRecord();
-        $lines = $telco->retainers()->with('payee')->get()->map(fn (Retainer $r) => "{$r->name()}: ".$this->owing($accounts["retainer:{$r->id}"] ?? null))
+        $lines = $telco->retainers()->with('payee')->get()->toBase()->map(fn (Retainer $r) => "{$r->name()}: ".$this->owing($accounts["retainer:{$r->id}"] ?? null))
             ->merge($telco->projects()->whereNull('cancelled_at')->get()->map(fn (Project $p) => "{$p->title}: ".$this->owing($accounts["project:{$p->id}"] ?? null)));
 
         return $lines->isEmpty() ? 'No retainer or project.' : $lines->implode(' · ');

@@ -21,6 +21,9 @@ class Telco extends Model
     {
         return [
             'is_active' => 'boolean',
+            'show_billing' => 'boolean',
+            'email_bills' => 'boolean',
+            'bill_days_before' => 'integer',
             'upstreams' => 'array',
         ];
     }

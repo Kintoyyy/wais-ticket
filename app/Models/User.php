@@ -22,7 +22,7 @@ use Illuminate\Notifications\Notifiable;
 use Illuminate\Support\Facades\Storage;
 
 // role, telco_id and is_active decide what a person can reach, so they are never mass assignable.
-#[Fillable(['name', 'email', 'password', 'phone', 'telegram_chat_id', 'is_available', 'avatar_path', 'muted_emails', 'payment_details', 'job_title'])]
+#[Fillable(['name', 'email', 'password', 'phone', 'telegram_chat_id', 'is_available', 'avatar_path', 'muted_emails', 'payment_details', 'job_title', 'ways_to_pay'])]
 #[Hidden(['password', 'remember_token', 'ntfy_topic', 'app_authentication_secret', 'app_authentication_recovery_codes'])]
 class User extends Authenticatable implements FilamentUser, HasAppAuthentication, HasAppAuthenticationRecovery, HasAvatar, MustVerifyEmail
 {
@@ -46,6 +46,7 @@ class User extends Authenticatable implements FilamentUser, HasAppAuthentication
             'is_active' => 'boolean',
             'is_available' => 'boolean',
             'muted_emails' => 'array',
+            'ways_to_pay' => 'array',
             // Anyone who has it can read their alerts.
             'ntfy_topic' => 'encrypted',
             'app_authentication_secret' => 'encrypted',

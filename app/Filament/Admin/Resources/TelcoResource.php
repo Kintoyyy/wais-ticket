@@ -12,6 +12,7 @@ use App\Models\AiNote;
 use App\Models\Telco;
 use App\Models\Ticket;
 use App\Models\ToolConnection;
+use App\Models\Transaction;
 use App\Models\User;
 use App\Services\Ai\Assistant;
 use Filament\Forms\Components\FileUpload;
@@ -19,12 +20,14 @@ use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
+use Filament\Forms\Components\Toggle;
 use Filament\Infolists\Components\TextEntry;
 use Filament\Resources\RelationManagers\RelationGroup;
 use Filament\Resources\Resource;
 use Filament\Schemas\Components\Group;
 use Filament\Schemas\Components\Livewire;
 use Filament\Schemas\Components\Section;
+use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\View;
 use Filament\Schemas\Schema;
 use Filament\Tables\Columns\ImageColumn;
@@ -56,8 +59,6 @@ class TelcoResource extends Resource
             Section::make('Company')->columns(2)->schema([
                 TextInput::make('name')->required()->maxLength(255),
                 TextInput::make('code')->label('Short code')->required()->alphaDash()->maxLength(12)->unique(ignoreRecord: true),
-                TextInput::make('billing_email')->label('Billing email')->email()->maxLength(255)->placeholder('accounting@company.ph')
-                    ->helperText('Bills go here as well as to their managers.'),
                 Select::make('account_manager_id')->label('Account manager')->searchable()
                     ->options(fn () => User::whereNull('telco_id')->whereIn('role', Role::staff())->orderBy('name')->pluck('name', 'id')),
                 Select::make('default_assignee_id')->label('Assign their new tickets to')->searchable()->placeholder('Nobody, until someone takes it')
@@ -68,6 +69,20 @@ class TelcoResource extends Resource
                     ->acceptedFileTypes(['image/png', 'image/jpeg', 'image/webp'])->maxSize(1024)
                     ->automaticallyResizeImagesMode('contain')->automaticallyResizeImagesToWidth('600')->automaticallyResizeImagesToHeight('600')->imageResizeUpscale(false)
                     ->helperText('PNG, JPG or WebP. Their staff see it in the portal.'),
+            ]),
+            Section::make('Billing')->columns(2)->collapsible()->visible(fn () => auth()->user()->can('create', Transaction::class))->schema([
+                Toggle::make('show_billing')->label('Show billing to their managers')->live()->columnSpanFull()
+                    ->helperText('Their managers see what they owe and where to pay in the portal, and can send proof of payment. Off, billing stays with our admins.'),
+                Toggle::make('email_bills')->label('Email them their bills')->default(true)->live()->visible(fn (Get $get) => (bool) $get('show_billing'))
+                    ->helperText(fn () => config('support.billing.company_emails') ? 'Before each is due, and weekly once late, with the PDF.' : 'Bill emails are turned off for everyone under Settings, Billing.'),
+                TextInput::make('bill_days_before')->label('Send each bill this long before it is due')->integer()->minValue(0)->maxValue(60)->suffix('days')
+                    ->placeholder(fn () => (string) config('support.billing.days_before'))->helperText('Empty uses the number in Settings.')
+                    ->visible(fn (Get $get) => $get('show_billing') && $get('email_bills')),
+                TextInput::make('billing_email')->label('Billing email')->email()->maxLength(255)->placeholder('accounting@company.ph')
+                    ->helperText('Bills go here as well as to their managers.')->visible(fn (Get $get) => (bool) $get('show_billing')),
+                Textarea::make('billing_instructions')->label('Payment instructions for them')->rows(3)->maxLength(2000)->columnSpanFull()
+                    ->placeholder('Pay to our BPI account only. Use your company code as the reference.')
+                    ->helperText('Printed on their bills and Billing page, above the ways to pay.')->visible(fn (Get $get) => (bool) $get('show_billing')),
             ]),
             Section::make('Network')->columns(2)->schema([
                 TextInput::make('asn')->label('ASN')->maxLength(20),

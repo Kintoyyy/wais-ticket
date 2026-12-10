@@ -26,6 +26,10 @@ class SecuritySettings extends SettingsPage
                     ->helperText('Applies the next time someone chooses one.'),
                 TextInput::make('support.passwords.temporary_days')->label('A temporary password works for')->integer()->minValue(1)->maxValue(30)->required()->suffix('days'),
             ]),
+            Section::make('Audit log')->schema([
+                TextInput::make('support.audit.keep_days')->label('Keep what people did for')->integer()->minValue(30)->maxValue(3650)->required()->suffix('days')
+                    ->helperText('Older entries are removed each night. Admins read it under Manage, Audit log.'),
+            ]),
         ];
     }
 }

@@ -49,9 +49,11 @@ class BillNotice extends Notification implements ShouldQueue
                     Ledger::pesos($left).($late ? ' was due on ' : ' is due on ').$bill->due_on->format('F j, Y').'.',
                     '',
                     'Pay to: '.Ledger::payeeName($payee),
+                    $bill->telco->billing_instructions,
+                    ...array_map(fn (array $way) => $way['name'].($way['account'] ? ": {$way['account']}" : ''), Ledger::waysToPay($payee)),
                     Ledger::payeeDetails($payee),
                     '',
-                    'The bill is attached. Once you have paid, send us the proof in the portal under Billing.',
+                    'The bill is attached, with QR codes where we have them. Once you have paid, send us the proof in the portal under Billing.',
                 ], fn ($line) => $line !== null)),
                 'url' => Filament::getPanel('portal')->getUrl().'/billing', 'button' => 'Open Billing', 'footer' => null,
             ])

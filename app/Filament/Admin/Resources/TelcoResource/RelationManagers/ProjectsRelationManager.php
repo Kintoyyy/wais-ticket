@@ -71,6 +71,15 @@ class ProjectsRelationManager extends RelationManager
                     ->modalHeading(fn (Project $record) => $record->title)
                     ->schema(fn (Project $record) => [View::make('filament.project-stages')->viewData(['project' => $record, 'unpaid' => $this->unpaid()])]),
                 $this->saveAction(edit: true)->label('Edit')->icon('heroicon-m-pencil-square')->color('gray')->visible(fn (Project $record) => ! $record->cancelled_at),
+                Action::make('delete')->iconButton()->icon('heroicon-m-trash')->color('danger')->tooltip('Delete for good')
+                    ->requiresConfirmation()->modalHeading('Delete this project for good?')
+                    ->modalDescription('The project, all its payments and any proof sent for them are deleted, as if it never existed. For projects added by mistake or while testing. Cancel it instead to keep a record.')
+                    ->modalSubmitActionLabel('Delete')
+                    ->action(function (Project $record): void {
+                        app(Ledger::class)->deleteProject($record, auth()->user());
+                        $this->unpaid = null;
+                        Notification::make()->success()->title('Project deleted')->send();
+                    }),
                 Action::make('cancel')->label('Cancel')->icon('heroicon-m-x-mark')->color('danger')->visible(fn (Project $record) => ! $record->cancelled_at)
                     ->modalHeading('Cancel this project?')->modalDescription('Payments with nothing paid on them are cancelled. What was paid stays on record.')
                     ->modalSubmitActionLabel('Cancel project')->modalCancelActionLabel('Keep it')

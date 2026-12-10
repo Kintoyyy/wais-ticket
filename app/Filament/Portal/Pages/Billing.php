@@ -39,7 +39,7 @@ class Billing extends Page
     {
         $user = auth()->user();
 
-        return $user?->isTelcoManager() && $user->canUseApp();
+        return $user?->isTelcoManager() && $user->canUseApp() && $user->telco?->show_billing;
     }
 
     protected function getHeaderActions(): array
@@ -97,6 +97,7 @@ class Billing extends Page
             'due' => $unpaid,
             'paid' => $charges->filter(fn (Transaction $t) => ($account['unpaid'][$t->id] ?? 0) === 0)->sortByDesc('due_on')->take(12)->values(),
             'payees' => $this->payees($telco),
+            'instructions' => $telco->billing_instructions,
             'submissions' => PaymentSubmission::where('telco_id', $telco->id)->with(['retainer.payee', 'project'])->latest()->limit(20)->get(),
         ];
     }
@@ -104,16 +105,17 @@ class Billing extends Page
     /**
      * Who the company pays, and how. One entry per person or the business.
      *
-     * @return list<array{name: string, details: ?string, for: list<string>}>
+     * @return list<array{name: string, details: ?string, ways: list<array{name: string, account: ?string, qr: ?string}>, for: list<string>}>
      */
     private function payees(Telco $telco): array
     {
-        $items = $telco->retainers->filter(fn ($r) => ! $r->ends_on || $r->ends_on->gte(Ledger::today()->subMonths(3)))->map(fn ($r) => [$r->payee, $r->name()])
+        $items = $telco->retainers->toBase()->filter(fn ($r) => ! $r->ends_on || $r->ends_on->gte(Ledger::today()->subMonths(3)))->map(fn ($r) => [$r->payee, $r->name()])
             ->merge($telco->projects->whereNull('cancelled_at')->map(fn ($p) => [$p->payee, $p->title]));
 
         return $items->groupBy(fn ($item) => $item[0]?->id ?? 0)->map(fn ($group) => [
             'name' => Ledger::payeeName($group->first()[0]),
             'details' => Ledger::payeeDetails($group->first()[0]),
+            'ways' => Ledger::waysToPay($group->first()[0]),
             'for' => $group->pluck(1)->all(),
         ])->values()->all();
     }

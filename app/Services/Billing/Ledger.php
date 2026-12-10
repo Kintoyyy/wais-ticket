@@ -5,6 +5,7 @@ namespace App\Services\Billing;
 use App\Enums\PaymentStatus;
 use App\Enums\Role;
 use App\Enums\TransactionType;
+use App\Filament\Support\WaysToPay;
 use App\Models\PaymentSubmission;
 use App\Models\Project;
 use App\Models\Retainer;
@@ -12,11 +13,14 @@ use App\Models\Telco;
 use App\Models\TimeEntry;
 use App\Models\Transaction;
 use App\Models\User;
+use App\Services\Audit\Audit;
 use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 
 /** What each company owes us and has paid. The only code that writes money records. */
@@ -83,6 +87,82 @@ class Ledger
 
         if (! $transaction->voided_at) {
             $transaction->update(['voided_at' => now(), 'voided_by_id' => $actor->id, 'void_reason' => $reason]);
+        }
+    }
+
+    /** Deletes one entry for good, with any proof sent for it. For entries made by mistake or while testing. */
+    public function deleteEntry(Transaction $entry, User $actor): void
+    {
+        $this->purge($actor, Transaction::withoutGlobalScopes()->whereKey($entry->id), PaymentSubmission::withoutGlobalScopes()->where('transaction_id', $entry->id));
+    }
+
+    /** Deletes a project for good, with all its payments and the proof sent for them. */
+    public function deleteProject(Project $project, User $actor): void
+    {
+        $this->purge($actor, Transaction::withoutGlobalScopes()->where('project_id', $project->id), PaymentSubmission::withoutGlobalScopes()->where('project_id', $project->id), $project);
+    }
+
+    /** Deletes a retainer for good, with all its charges, the payments made for it and the proof sent for them. */
+    public function deleteRetainer(Retainer $retainer, User $actor): void
+    {
+        $this->purge($actor, Transaction::withoutGlobalScopes()->where('retainer_id', $retainer->id), PaymentSubmission::withoutGlobalScopes()->where('retainer_id', $retainer->id), $retainer);
+    }
+
+    /** Deletes everything about a company's billing for good: entries, projects, retainers and proof. For starting over after testing. */
+    public function deleteAllBilling(Telco $telco, User $actor): void
+    {
+        $this->purge($actor, Transaction::withoutGlobalScopes()->where('telco_id', $telco->id), PaymentSubmission::withoutGlobalScopes()->where('telco_id', $telco->id), telcoId: $telco->id, also: [
+            'projects' => Project::withoutGlobalScopes()->where('telco_id', $telco->id)->pluck('title')->all(),
+            'retainers' => Retainer::withoutGlobalScopes()->where('telco_id', $telco->id)->get()->map(fn (Retainer $r) => $r->name())->all(),
+        ]);
+
+        DB::transaction(function () use ($telco): void {
+            Project::withoutGlobalScopes()->where('telco_id', $telco->id)->delete();
+            Retainer::withoutGlobalScopes()->where('telco_id', $telco->id)->delete();
+        });
+    }
+
+    /**
+     * Money records normally can't be deleted, so this goes around the model on purpose. Proof files go too,
+     * once nothing else points at them.
+     *
+     * @param  Builder<Transaction>  $entries
+     * @param  Builder<PaymentSubmission>  $submissions
+     * @param  array<string, mixed>  $also  More for the audit log.
+     */
+    private function purge(User $actor, Builder $entries, Builder $submissions, Project|Retainer|null $owner = null, ?int $telcoId = null, array $also = []): void
+    {
+        $this->authorize($actor);
+
+        $files = DB::transaction(function () use ($entries, $submissions, $owner, $actor, $telcoId, $also): array {
+            $entryIds = (clone $entries)->pluck('id');
+            $removed = Transaction::withoutGlobalScopes()->whereIn('id', $entryIds)->orderBy('id')->get();
+
+            // Deleted in bulk, so the audit log hears about it here, with everything that went.
+            app(Audit::class)->record('deleted billing', $owner, [
+                'entries' => $removed->map(fn (Transaction $t) => trim("{$t->billNumber()} {$t->type->value} ".self::pesos($t->amount)." {$t->occurred_on->toDateString()} {$t->note}".($t->voided_at ? ' (cancelled)' : '')))->all(),
+                'proof sent' => (clone $submissions)->count(),
+                ...$also,
+            ], user: $actor, telcoId: $telcoId ?? $owner?->telco_id ?? $removed->first()?->telco_id, label: $owner ? null : ($telcoId ? 'All billing' : 'One entry'));
+            $files = [...(clone $entries)->whereNotNull('proof_path')->pluck('proof_path'), ...(clone $submissions)->pluck('proof_path')];
+
+            // Proof that was accepted points at its payment, so it goes with it.
+            PaymentSubmission::withoutGlobalScopes()->whereIn('transaction_id', $entryIds)->delete();
+            $submissions->delete();
+            Transaction::withoutGlobalScopes()->whereIn('id', $entryIds)->delete();
+            $owner?->newQueryWithoutScopes()->whereKey($owner->getKey())->delete();
+
+            return $files;
+        });
+
+        $disk = Storage::disk(self::PROOF_DISK);
+
+        foreach (array_unique($files) as $file) {
+            $isUsed = Transaction::withoutGlobalScopes()->where('proof_path', $file)->exists() || PaymentSubmission::withoutGlobalScopes()->where('proof_path', $file)->exists();
+
+            if (! $isUsed && str_starts_with($file, self::PROOF_DIR.'/') && ! str_contains($file, '..')) {
+                $disk->delete($file);
+            }
         }
     }
 
@@ -385,7 +465,7 @@ class Ledger
      */
     public function submitProof(Telco $telco, array $data, User $sender): PaymentSubmission
     {
-        abort_unless($sender->isTelcoManager() && $sender->telco_id === $telco->id, 403);
+        abort_unless($sender->isTelcoManager() && $sender->telco_id === $telco->id && $telco->show_billing, 403);
         [$retainerId, $projectId] = $this->accountIds($telco, $data['for'] ?? null);
         $amount = self::centavos($data['amount'] ?? 0);
 
@@ -464,6 +544,23 @@ class Ledger
     public static function payeeDetails(?User $payee): ?string
     {
         return $payee ? ($payee->payment_details ?: null) : (config('support.billing.payment_details') ?: null);
+    }
+
+    /**
+     * Where to send the money, each with its QR code when there is one. Empty when nothing was set up.
+     *
+     * @return list<array{name: string, account: ?string, qr: ?string}> The QR is a path on the public disk.
+     */
+    public static function waysToPay(?User $payee): array
+    {
+        $ways = $payee ? ($payee->ways_to_pay ?? []) : (config('support.billing.ways_to_pay') ?: []);
+
+        return collect(is_array($ways) ? $ways : [])->filter(fn ($way) => is_array($way) && filled($way['name'] ?? null))->map(function (array $way): array {
+            $qr = is_array($way['qr'] ?? null) ? Arr::first($way['qr']) : ($way['qr'] ?? null);
+            $isSafe = is_string($qr) && str_starts_with($qr, WaysToPay::DIR.'/') && ! str_contains($qr, '..') && Storage::disk(WaysToPay::DISK)->exists($qr);
+
+            return ['name' => (string) $way['name'], 'account' => filled($way['account'] ?? null) ? (string) $way['account'] : null, 'qr' => $isSafe ? $qr : null];
+        })->values()->all();
     }
 
     /**

@@ -3,6 +3,7 @@
 namespace App\Filament\Auth;
 
 use App\Filament\Support\RingPhone;
+use App\Filament\Support\WaysToPay;
 use App\Models\User;
 use App\Services\Pager\Semaphore;
 use Closure;
@@ -25,6 +26,7 @@ class StaffProfile extends Profile
             Textarea::make('payment_details')->label('How companies pay me')->rows(3)->maxLength(1000)
                 ->placeholder("GCash 0917 123 4567, Juan D.\nBPI Savings 1234 5678 90")
                 ->helperText('Printed on bills for retainers and projects paid to you.'),
+            WaysToPay::field('ways_to_pay'),
             CheckboxList::make('emails')->label('Emails I get')->options(User::EMAIL_KINDS)
                 ->helperText('You still see everything in the bell and on Telegram. Invitations and password resets always come.'),
             $this->getPasswordFormComponent(),

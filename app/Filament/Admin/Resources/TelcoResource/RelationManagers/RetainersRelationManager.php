@@ -60,7 +60,18 @@ class RetainersRelationManager extends RelationManager
                     ->description(fn (Retainer $record) => $this->hoursLine($record)),
             ])
             ->headerActions([$this->saveAction()->label('Add a retainer')->icon('heroicon-m-plus')])
-            ->recordActions([$this->saveAction(edit: true)->label('Edit')->icon('heroicon-m-pencil-square')->color('gray')]);
+            ->recordActions([
+                $this->saveAction(edit: true)->label('Edit')->icon('heroicon-m-pencil-square')->color('gray'),
+                Action::make('delete')->iconButton()->icon('heroicon-m-trash')->color('danger')->tooltip('Delete for good')
+                    ->requiresConfirmation()->modalHeading('Delete this retainer for good?')
+                    ->modalDescription('The retainer, all its charges, the payments made for it and any proof sent are deleted. For retainers added by mistake or while testing. To stop it, set an end date instead.')
+                    ->modalSubmitActionLabel('Delete')
+                    ->action(function (Retainer $record): void {
+                        app(Ledger::class)->deleteRetainer($record, auth()->user());
+                        $this->accounts = null;
+                        Notification::make()->success()->title('Retainer deleted')->send();
+                    }),
+            ]);
     }
 
     private function saveAction(bool $edit = false): Action

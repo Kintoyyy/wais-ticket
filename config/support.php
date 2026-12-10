@@ -45,12 +45,17 @@ return [
     'monthly_reports' => true,
     'payment_reminders' => true,
 
+    // How long the audit log keeps what people did.
+    'audit' => ['keep_days' => 365],
+
     // Bills for companies: emailed this many days before each is due, and weekly once late.
     'billing' => [
         'company_emails' => true,
         'days_before' => 7,
         // How to pay the business, printed on bills. Each of our team adds their own on their profile.
         'payment_details' => null,
+        // Such as GCash and BPI, each with its QR code: a list of {name, account, qr}.
+        'ways_to_pay' => [],
     ],
 
     'passwords' => [
