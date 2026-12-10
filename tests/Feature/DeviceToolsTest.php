@@ -1,6 +1,7 @@
 <?php
 
 use App\Enums\Role;
+use App\Filament\Admin\Resources\TelcoResource\Pages\EditTelco;
 use App\Filament\Admin\Resources\TelcoResource\Pages\ViewTelco;
 use App\Livewire\ConfigHistory;
 use App\Livewire\DeviceHealth;
@@ -120,15 +121,20 @@ it('asks for the secret again when the address changes', function () {
     $this->actingAs(User::factory()->role(Role::Admin)->create());
     $form = fn (string $url) => ['base_url' => $url, 'username' => 'wais@pve!t', 'secret' => '', 'is_enabled' => false, 'allow_insecure' => false];
 
-    livewire(ViewTelco::class, ['record' => $this->telco->id])->callAction('proxmox', $form('https://evil.test'));
+    livewire(EditTelco::class, ['record' => $this->telco->id])->callAction('proxmox', $form('https://evil.test'));
     expect($saved->fresh()->base_url)->toBe('https://proxmox.test');
 
-    livewire(ViewTelco::class, ['record' => $this->telco->id])->callAction('proxmox', $form('https://proxmox.test'));
+    livewire(EditTelco::class, ['record' => $this->telco->id])->callAction('proxmox', $form('https://proxmox.test'));
     expect($saved->fresh())->is_enabled->toBeFalse()->secret->toBe('hush');
 });
 
 it('lets only admins connect tools', function () {
     $this->actingAs(User::factory()->role(Role::Supervisor)->create());
 
-    livewire(ViewTelco::class, ['record' => $this->telco->id])->assertActionHidden('oxidized')->assertActionHidden('proxmox');
+    livewire(ViewTelco::class, ['record' => $this->telco->id])->assertActionHidden('openProxmox');
+    ($this->connect)('proxmox');
+    livewire(ViewTelco::class, ['record' => $this->telco->id])->assertActionHasUrl('openProxmox', 'https://proxmox.test');
+
+    // Supervisors edit companies, but not their connections.
+    livewire(EditTelco::class, ['record' => $this->telco->id])->assertActionHidden('oxidized')->assertActionHidden('proxmox')->assertDontSee('Their servers we read from');
 });

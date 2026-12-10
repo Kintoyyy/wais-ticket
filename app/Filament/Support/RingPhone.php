@@ -19,7 +19,7 @@ class RingPhone
     {
         $isSetUp = fn (): bool => filled(self::user()->ntfy_topic);
 
-        return Section::make('Ring my phone')->description('Urgent tickets can ring your phone, even with the browser closed.')->visible(fn () => Pager::enabled())->schema([
+        return Section::make('Ring my phone')->icon('heroicon-o-device-phone-mobile')->description('Urgent tickets can ring your phone, even with the browser closed.')->visible(fn () => Pager::enabled())->schema([
             View::make('filament.phone-setup')->visible($isSetUp)->viewData(fn () => ['topic' => self::user()->ntfy_topic, 'link' => Ntfy::link((string) self::user()->ntfy_topic)]),
             Actions::make([
                 Action::make('setUpPhone')->label('Set up my phone')->icon('heroicon-m-device-phone-mobile')->hidden($isSetUp)

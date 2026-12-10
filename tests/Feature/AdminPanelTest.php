@@ -8,6 +8,7 @@ use App\Enums\TicketStatus;
 use App\Filament\Admin\Resources\OnCallShiftResource;
 use App\Filament\Admin\Resources\SlaTargetResource\Pages\ManageSlaTargets;
 use App\Filament\Admin\Resources\TelcoResource;
+use App\Filament\Admin\Resources\TelcoResource\Pages\EditTelco;
 use App\Filament\Admin\Resources\TelcoResource\Pages\ViewTelco;
 use App\Filament\Admin\Resources\TelcoResource\RelationManagers as RM;
 use App\Filament\Admin\Resources\TicketResource;
@@ -63,7 +64,7 @@ it('keeps settings away from agents', function () {
     $this->get('/admin/people')->assertForbidden();
     $this->get('/admin/settings/issue-types/create')->assertForbidden();
     $this->get('/admin/companies/create')->assertForbidden();
-    livewire(ViewTelco::class, ['record' => $this->telco->id])->assertActionHidden('librenms');
+    $this->get(TelcoResource::getUrl('edit', ['record' => $this->telco]))->assertForbidden();
 });
 
 it('logs a ticket from a phone call, asking that issue\'s questions', function () {
@@ -132,7 +133,7 @@ it('connects LibreNMS, and never sends a saved token to a new address', function
     Http::preventStrayRequests();
     Http::fake(['one.test/*' => Http::response(['status' => 'ok', 'alerts' => []]), 'evil.test/*' => Http::response(['status' => 'ok', 'alerts' => []])]);
     $limits = ['is_enabled' => true, 'allow_http' => false, 'hold_minutes' => 5, 'recovery_minutes' => 10, 'mass_outage_devices' => 10];
-    $page = livewire(ViewTelco::class, ['record' => $this->telco->id]);
+    $page = livewire(EditTelco::class, ['record' => $this->telco->id]);
 
     $page->callAction('librenms', ['base_url' => 'https://one.test', 'api_token' => 'SECRET', ...$limits])->assertHasNoActionErrors()->assertNotified('Connected to LibreNMS');
     $page->callAction('librenms', ['base_url' => 'https://evil.test', 'api_token' => '', ...$limits]);
@@ -140,6 +141,12 @@ it('connects LibreNMS, and never sends a saved token to a new address', function
     expect(LibrenmsConnection::sole())->base_url->toBe('https://one.test')->api_token->toBe('SECRET');
     Http::assertNotSent(fn ($r) => str_contains($r->url(), 'evil.test'));
     $this->get(TelcoResource::getUrl('view', ['record' => $this->telco]))->assertOk()->assertDontSee('SECRET');
+    $this->get(TelcoResource::getUrl('edit', ['record' => $this->telco]))->assertOk()->assertDontSee('SECRET')->assertSee('https://one.test');
+
+    // The company page links to it for everyone on our team.
+    $this->actingAs($this->agent);
+    livewire(ViewTelco::class, ['record' => $this->telco->id])->assertActionVisible('openLibrenms')->assertActionHasUrl('openLibrenms', 'https://one.test')
+        ->assertActionHidden('openProxmox');
 });
 
 it('invites people with the right role and company', function () {

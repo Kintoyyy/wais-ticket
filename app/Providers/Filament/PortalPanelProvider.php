@@ -49,7 +49,7 @@ class PortalPanelProvider extends PanelProvider
                 Route::get('/set-password', SetPassword::class)->name('auth.set-password');
                 Route::get('/add-contacts', AddContacts::class)->name('auth.add-contacts');
             })
-            ->profile(Profile::class)
+            ->profile(Profile::class, isSimple: false)
             ->multiFactorAuthentication([AppAuthentication::make()->recoverable()])
             ->maxContentWidth(Width::Full)
             ->databaseNotifications()

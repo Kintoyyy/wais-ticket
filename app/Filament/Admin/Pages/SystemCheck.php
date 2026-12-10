@@ -33,7 +33,7 @@ class SystemCheck extends Page
 
     protected static ?string $cluster = SettingsCluster::class;
 
-    protected static ?int $navigationSort = 8;
+    protected static ?int $navigationSort = 10;
 
     protected static ?string $slug = 'system-check';
 

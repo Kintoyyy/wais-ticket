@@ -47,7 +47,7 @@ class AdminPanelProvider extends PanelProvider
             ->emailVerification()
             ->livewireComponents([SetPassword::class])
             ->authenticatedRoutes(fn () => Route::get('/set-password', SetPassword::class)->name('auth.set-password'))
-            ->profile(StaffProfile::class)
+            ->profile(StaffProfile::class, isSimple: false)
             ->multiFactorAuthentication(
                 [AppAuthentication::make()->recoverable()],
                 // Routes are cached, so whether it is really required is decided by this middleware instead.

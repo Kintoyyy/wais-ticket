@@ -13,7 +13,7 @@ class BackupSettings extends SettingsPage
 
     protected static string|\BackedEnum|null $navigationIcon = 'heroicon-o-archive-box-arrow-down';
 
-    protected static ?int $navigationSort = 7;
+    protected static ?int $navigationSort = 9;
 
     protected function fields(): array
     {

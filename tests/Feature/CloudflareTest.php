@@ -1,7 +1,7 @@
 <?php
 
 use App\Enums\Role;
-use App\Filament\Admin\Pages\Domains;
+use App\Filament\Admin\Pages\Tunnels;
 use App\Filament\Admin\Resources\TelcoResource\Pages\ViewTelco;
 use App\Filament\Admin\Resources\TelcoResource\RelationManagers\DomainsRelationManager;
 use App\Models\CloudflareHostname;
@@ -83,43 +83,44 @@ it('still lists domains when the token cannot read tunnels', function () {
         ->and(CloudflareHostname::whereNotNull('cloudflare_tunnel_id')->count())->toBe(0);
 });
 
-it('links subdomains to a company through their tunnel or domain, unless picked by hand', function () {
+it('links subdomains to a company through their tunnel, or else their domain', function () {
     ($this->fake)();
     app(CloudflareSync::class)->run();
     $other = Telco::factory()->create(['name' => 'Islanet']);
     $this->actingAs($this->admin);
+    $tunnel = CloudflareTunnel::sole();
 
-    livewire(Domains::class)->mountAction('link')
-        ->assertActionDataSet(['tunnels' => [CloudflareTunnel::sole()->id => $this->bits->id], 'zones' => [CloudflareZone::sole()->id => $this->bits->id]])
-        ->setActionData(['tunnels' => [CloudflareTunnel::sole()->id => $this->bits->id], 'zones' => [CloudflareZone::sole()->id => $other->id]])
-        ->callMountedAction();
+    livewire(Tunnels::class)->assertSee('bits-core')->assertDontSee('pve.bitsfiber.ph')
+        ->callAction('suggest');
+    expect($tunnel->fresh()->telco_id)->toBe($this->bits->id)
+        ->and(CloudflareHostname::firstWhere('name', 'pve.bitsfiber.ph')->telco_id)->toBe($this->bits->id);
 
-    expect(CloudflareHostname::firstWhere('name', 'pve.bitsfiber.ph')->telco_id)->toBe($this->bits->id)
-        ->and(CloudflareHostname::firstWhere('name', 'mail.bitsfiber.ph')->telco_id)->toBe($other->id);
+    livewire(Tunnels::class)->call('updateTableColumnState', 'telco_id', (string) $tunnel->id, $other->id);
+    expect(CloudflareHostname::firstWhere('name', 'pve.bitsfiber.ph')->telco_id)->toBe($other->id);
 
-    $mail = CloudflareHostname::firstWhere('name', 'mail.bitsfiber.ph');
-    livewire(Domains::class)->callTableAction('company', $mail, ['telco_id' => $this->bits->id]);
-    app(CloudflareSync::class)->run();
-    expect($mail->fresh())->telco_id->toBe($this->bits->id)->telco_picked->toBeTrue();
+    livewire(Tunnels::class)->callAction('domains', ['zones' => [CloudflareZone::sole()->id => $this->bits->id]]);
+    expect(CloudflareHostname::firstWhere('name', 'mail.bitsfiber.ph')->telco_id)->toBe($this->bits->id);
 
-    livewire(DomainsRelationManager::class, ['ownerRecord' => $this->bits, 'pageClass' => ViewTelco::class])
-        ->assertCanSeeTableRecords(CloudflareHostname::where('telco_id', $this->bits->id)->get())->assertSee('https://10.0.0.5:8006')->assertSee('bits-core');
+    livewire(DomainsRelationManager::class, ['ownerRecord' => $other, 'pageClass' => ViewTelco::class])
+        ->assertCanSeeTableRecords(CloudflareHostname::where('telco_id', $other->id)->get())->assertSee('https://10.0.0.5:8006')->assertDontSee('mail.bitsfiber.ph');
 });
 
 it('suggests the company a tunnel or domain is named after', function () {
     $telcos = collect([$this->bits, Telco::factory()->create(['name' => 'Islanet Telecom', 'code' => 'ISL'])]);
 
-    expect(Domains::suggest('bits-core-tunnel', $telcos))->toBe($this->bits->id)
-        ->and(Domains::suggest('islanet.ph', $telcos))->toBe($telcos[1]->id)
-        ->and(Domains::suggest('office', $telcos))->toBeNull();
+    expect(Tunnels::suggest('bits-core-tunnel', $telcos))->toBe($this->bits->id)
+        ->and(Tunnels::suggest('islanet.ph', $telcos))->toBe($telcos[1]->id)
+        ->and(Tunnels::suggest('office', $telcos))->toBeNull();
 });
 
-it('is for our team only, and only admins change it', function () {
+it('lets only admins link tunnels, and only our team see a company\'s subdomains', function () {
     ($this->fake)();
     app(CloudflareSync::class)->run();
+    CloudflareTunnel::query()->update(['telco_id' => $this->bits->id]);
+    CloudflareHostname::refreshCompanies();
 
-    $this->actingAs(User::factory()->role(Role::Agent)->create());
-    livewire(Domains::class)->assertSuccessful()->assertActionHidden('link')->assertActionHidden('sync')->assertSee('pve.bitsfiber.ph');
+    $this->actingAs(User::factory()->role(Role::Agent)->create())->get(Tunnels::getUrl())->assertForbidden();
+    expect(DomainsRelationManager::canViewForRecord($this->bits, ViewTelco::class))->toBeTrue();
 
-    $this->actingAs(User::factory()->forTelco($this->bits, Role::TelcoManager)->create())->get(Domains::getUrl())->assertForbidden();
+    $this->actingAs(User::factory()->forTelco($this->bits, Role::TelcoManager)->create())->get(Tunnels::getUrl())->assertForbidden();
 });

@@ -14,7 +14,7 @@ class SecuritySettings extends SettingsPage
 
     protected static string|\BackedEnum|null $navigationIcon = 'heroicon-o-lock-closed';
 
-    protected static ?int $navigationSort = 6;
+    protected static ?int $navigationSort = 8;
 
     protected function fields(): array
     {
