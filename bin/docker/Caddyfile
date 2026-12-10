@@ -37,10 +37,16 @@
 	}
 
 	# Live messages.
-	reverse_proxy /app/* live:8080
+	reverse_proxy /app/* live:8080 {
+		lb_try_duration 10s
+	}
 
+	# During an update two copies of the app answer to "app", and each request looks the name up again.
+	# A copy that is shutting down refuses the connection, and the request tries again instead of failing.
 	php_fastcgi app:9000 {
 		read_timeout 120s
+		lb_try_duration 10s
+		lb_try_interval 250ms
 	}
 	file_server
 }

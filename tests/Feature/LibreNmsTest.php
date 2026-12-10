@@ -15,6 +15,7 @@ use App\Models\Asset;
 use App\Models\IssueType;
 use App\Models\LibrenmsConnection;
 use App\Models\MonitorAlert;
+use App\Models\Site;
 use App\Models\Telco;
 use App\Models\Ticket;
 use App\Models\User;
@@ -45,6 +46,9 @@ class FakeLibreNms
 
     public bool $legacyOnly = false;
 
+    /** @var array{lat: mixed, lng: mixed} */
+    public array $where = ['lat' => 10.3, 'lng' => 123.9];
+
     public function answer(Request $request)
     {
         $path = str_replace('/api/v0/', '', parse_url($request->url(), PHP_URL_PATH));
@@ -57,7 +61,7 @@ class FakeLibreNms
             $path === 'faults', $path === 'alerts' => $ok(['alerts' => array_values(array_filter($this->alerts, fn ($a) => $a['state'] == $query['state']))]),
             $path === 'rules' => $ok(['rules' => [['id' => 1, 'name' => 'Device down', 'severity' => 'critical'], ['id' => 2, 'name' => 'High CPU', 'severity' => 'warning']]]),
             $path === 'devices' => $ok(['devices' => $this->devices]),
-            $path === 'resources/locations' => $ok(['locations' => [['id' => 7, 'location' => 'Main POP', 'lat' => 10.3, 'lng' => 123.9]]]),
+            $path === 'resources/locations' => $ok(['locations' => [['id' => 7, 'location' => 'Main POP', ...$this->where]]]),
             default => Http::response('', 404),
         };
     }
@@ -308,6 +312,19 @@ it('syncs devices without losing staff notes, and archives removed ones', functi
     $this->nms->devices = [];
     ($this->sync)();
     expect($one->fresh()->archived_at)->toBeNull()->and($this->conn->fresh()->last_error)->toContain('no devices');
+});
+
+it('keeps coordinates staff entered when LibreNMS has none', function () {
+    $this->nms->device(1)->where = ['lat' => null, 'lng' => null];
+    ($this->sync)();
+    Site::sole()->update(['lat' => 15.145, 'lng' => 120.5887]);
+
+    ($this->sync)();
+    expect((float) Site::sole()->lat)->toBe(15.145);
+
+    $this->nms->where = ['lat' => 10.3, 'lng' => 123.9];
+    ($this->sync)();
+    expect((float) Site::sole()->lat)->toBe(10.3);
 });
 
 it('turns a device staff typed in into the LibreNMS one, instead of adding it twice', function (array $typed) {

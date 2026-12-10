@@ -21,6 +21,7 @@ class Settings
         'imap.mailboxes.default.host', 'imap.mailboxes.default.port', 'imap.mailboxes.default.username',
         'services.ntfy.url', 'services.resend.inbox', 'services.ai.enabled', 'services.ai.base_url', 'services.ai.model', 'services.ai.companies', 'services.ai.instructions', 'services.ai.daily_check', 'services.ai.check_at',
         'support.email', 'support.email_companies', 'support.urgent_emails', 'support.ticket_emails', 'support.monthly_reports', 'support.payment_reminders',
+        'support.billing.company_emails', 'support.billing.days_before', 'support.billing.payment_details',
         'support.business.days', 'support.business.start', 'support.business.end',
         'support.tickets.auto_assign', 'support.tickets.auto_close_days', 'support.tickets.reopen_days',
         'support.pager.enabled', 'support.pager.partial', 'support.pager.escalate_minutes', 'support.pager.steps', 'services.semaphore.sender',

@@ -281,8 +281,11 @@ deploy() {
 
     say 'Starting'
     docker compose up -d --remove-orphans db
-    # Started fresh every time, so changes to .env take effect too.
-    docker compose up -d --force-recreate --no-deps app queue alerts scheduler live web
+    replace_app
+    # Only restarted when its own settings change. The site's files reach it through the app.
+    docker compose up -d --no-deps web
+    # Started fresh every time, so changes to .env take effect too. Their work waits in the queue meanwhile.
+    docker compose up -d --force-recreate --no-deps queue alerts scheduler live
 
     say 'Checking'
     local address
@@ -303,6 +306,48 @@ deploy() {
 
     fail "It started, but http://$address does not answer. See what is wrong with:
   sudo docker compose logs --tail 50 web app"
+}
+
+# Starts the new version beside the running one, so the site never stops answering. The old one
+# stops only once the new one is ready, after finishing the pages it is serving.
+replace_app() {
+    local old new status
+    old=$(docker compose ps -aq app)
+
+    if [[ -z $old ]]; then
+        docker compose up -d --no-deps --wait app
+        return
+    fi
+
+    docker compose up -d --no-deps --no-recreate --scale app="$(( $(wc -l <<< "$old") + 1 ))" app
+    new=$(docker compose ps -aq app | grep -vxF "$old" || true)
+    [[ -n $new ]] || fail 'The new version did not start. The old one is still running.'
+
+    for _ in {1..75}; do
+        status=$(docker inspect -f '{{.State.Health.Status}}' "$new" 2> /dev/null || echo gone)
+
+        case $status in
+            healthy)
+                # Lets the web server start using it before the old one goes.
+                sleep 3
+                # PHP-FPM's graceful stop, sent directly so containers from before this script get it too.
+                # shellcheck disable=SC2086 # One container ID per word.
+                docker kill -s QUIT $old > /dev/null 2>&1 || true
+                # shellcheck disable=SC2086
+                timeout 130 docker wait $old > /dev/null 2>&1 || true
+                # shellcheck disable=SC2086
+                docker rm -f $old > /dev/null
+                return
+                ;;
+            unhealthy|gone) break ;;
+        esac
+
+        sleep 2
+    done
+
+    docker compose logs --tail 30 app >&2 || true
+    docker rm -f "$new" > /dev/null || true
+    fail 'The new version did not start, so the old one is still running. Its log is above.'
 }
 
 # Remembers which version this is, and removes the one it replaced.

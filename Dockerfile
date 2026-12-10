@@ -24,6 +24,6 @@ RUN mkdir -p storage/app/private storage/app/public storage/framework/cache/data
 ENTRYPOINT ["/app/bin/docker/start.sh"]
 CMD ["php-fpm"]
 
+# Only its settings: the site's files come from the running app, so updates never restart it.
 FROM caddy:2-alpine AS web
 COPY bin/docker/Caddyfile /etc/caddy/Caddyfile
-COPY --from=app /app/public /app/public

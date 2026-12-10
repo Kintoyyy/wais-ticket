@@ -20,6 +20,7 @@ use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
 use Filament\Infolists\Components\TextEntry;
+use Filament\Resources\RelationManagers\RelationGroup;
 use Filament\Resources\Resource;
 use Filament\Schemas\Components\Group;
 use Filament\Schemas\Components\Livewire;
@@ -55,6 +56,8 @@ class TelcoResource extends Resource
             Section::make('Company')->columns(2)->schema([
                 TextInput::make('name')->required()->maxLength(255),
                 TextInput::make('code')->label('Short code')->required()->alphaDash()->maxLength(12)->unique(ignoreRecord: true),
+                TextInput::make('billing_email')->label('Billing email')->email()->maxLength(255)->placeholder('accounting@company.ph')
+                    ->helperText('Bills go here as well as to their managers.'),
                 Select::make('account_manager_id')->label('Account manager')->searchable()
                     ->options(fn () => User::whereNull('telco_id')->whereIn('role', Role::staff())->orderBy('name')->pluck('name', 'id')),
                 Select::make('default_assignee_id')->label('Assign their new tickets to')->searchable()->placeholder('Nobody, until someone takes it')
@@ -72,10 +75,18 @@ class TelcoResource extends Resource
                 TextInput::make('subscriber_count')->numeric()->minValue(0),
                 Textarea::make('coverage_areas')->rows(2)->maxLength(2000)
                     ->aiGuide('The towns, cities or provinces this company serves, as one comma-separated list with correct place names.'),
-                Repeater::make('upstreams')->label('Upstream providers')->columns(2)->columnSpanFull()->defaultItems(0)->schema([
-                    TextInput::make('name')->required(),
-                    TextInput::make('hotline'),
-                ]),
+                Repeater::make('upstreams')->label('Upstream providers')->columns(2)->columnSpanFull()->defaultItems(0)
+                    ->collapsible()->itemLabel(fn (array $state): ?string => $state['name'] ?? null)->addActionLabel('Add an upstream provider')
+                    ->schema([
+                        TextInput::make('name')->required()->maxLength(255),
+                        TextInput::make('circuit')->label('Circuit ID or capacity')->placeholder('CID 12345 · 1 Gbps')->maxLength(255),
+                        TextInput::make('hotline')->label('NOC hotline')->tel()->maxLength(60),
+                        TextInput::make('noc_email')->label('NOC email')->email()->maxLength(255),
+                        TextInput::make('account_manager')->label('Their account manager')->maxLength(255),
+                        TextInput::make('account_manager_phone')->label('Account manager\'s number')->tel()->maxLength(60),
+                        TextInput::make('account_manager_email')->label('Account manager\'s email')->email()->maxLength(255),
+                        Textarea::make('notes')->label('Notes')->rows(2)->maxLength(2000)->placeholder('When to call the account manager instead of the NOC, escalation numbers, and so on.')->columnSpanFull(),
+                    ]),
             ]),
         ]);
     }
@@ -104,6 +115,10 @@ class TelcoResource extends Resource
                     ->description('From Proxmox. Click a name to see its tasks.')
                     ->visible(fn (Telco $record) => $record->toolConnections()->where(['kind' => ToolConnection::PROXMOX, 'is_enabled' => true])->exists())
                     ->schema([Livewire::make(ProxmoxOverview::class)->key('proxmox')->lazy()]),
+                Section::make('Server locations')->icon('heroicon-o-map-pin')->collapsible()->persistCollapsed()->id('map')
+                    ->description('Click a pin for its devices. Add or move places under Locations.')
+                    ->visible(fn (Telco $record) => $record->sites()->whereNotNull('lat')->whereNotNull('lng')->exists())
+                    ->schema([View::make('filament.server-map')]),
                 // Long, so it starts closed below the rest. It remembers whether you opened it.
                 Section::make('Do any devices have a problem?')->icon('heroicon-o-sparkles')->collapsible()->collapsed()->persistCollapsed()->id('device-check')
                     ->description(fn (Telco $record) => self::deviceCheckSummary($record))
@@ -119,8 +134,7 @@ class TelcoResource extends Resource
                     TextEntry::make('subscriber_count')->label('Subscribers')->numeric()->placeholder('Not set'),
                     TextEntry::make('accountManager.name')->label('Account manager')->placeholder('Not set'),
                     TextEntry::make('coverage_areas')->placeholder('Not set'),
-                    TextEntry::make('upstream_list')->label('Upstream providers')->placeholder('Not set')->listWithLineBreaks()
-                        ->state(fn (Telco $record) => collect($record->upstreams)->map(fn ($u) => trim(($u['name'] ?? '').' '.($u['hotline'] ?? '')))->filter()->all()),
+                    View::make('filament.upstreams')->columnSpanFull(),
                 ]),
             ])->columnSpan(['lg' => 1]),
         ]);
@@ -176,8 +190,11 @@ class TelcoResource extends Resource
     {
         return [
             RM\NotesRelationManager::class, RM\ContactsRelationManager::class, RM\ContractsRelationManager::class,
-            RM\MaintenanceWindowsRelationManager::class, RM\AssetsRelationManager::class, RM\AlertsRelationManager::class, RM\TicketsRelationManager::class,
-            RM\HistoryRelationManager::class, 'payments' => RM\TransactionsRelationManager::class,
+            RM\MaintenanceWindowsRelationManager::class, RM\AssetsRelationManager::class, RM\SitesRelationManager::class, RM\AlertsRelationManager::class, RM\TicketsRelationManager::class,
+            RM\HistoryRelationManager::class,
+            'payments' => RelationGroup::make('Billing', [
+                RM\TransactionsRelationManager::class, RM\ProjectsRelationManager::class, RM\RetainersRelationManager::class, RM\PaymentSubmissionsRelationManager::class,
+            ])->icon('heroicon-o-banknotes'),
         ];
     }
 

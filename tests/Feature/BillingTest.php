@@ -6,6 +6,7 @@ use App\Enums\Role;
 use App\Enums\TransactionType;
 use App\Filament\Admin\Pages\Payments;
 use App\Filament\Admin\Resources\TelcoResource\Pages\ViewTelco;
+use App\Filament\Admin\Resources\TelcoResource\RelationManagers\RetainersRelationManager;
 use App\Filament\Admin\Resources\TelcoResource\RelationManagers\TransactionsRelationManager;
 use App\Models\Retainer;
 use App\Models\Telco;
@@ -19,6 +20,7 @@ use Carbon\CarbonImmutable;
 use Filament\Facades\Filament;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
@@ -35,7 +37,8 @@ beforeEach(function () {
     $this->telco = Telco::factory()->create();
     $this->admin = User::factory()->role(Role::Admin)->create();
     $this->ledger = app(Ledger::class);
-    $this->retainer = fn (array $with = []) => $this->ledger->saveRetainer($this->telco, ['amount' => 50000, 'cycle' => 'monthly', 'due_day' => 5, 'starts_on' => '2026-12-01', ...$with], $this->admin);
+    // A second call edits the same retainer.
+    $this->retainer = fn (array $with = []) => $this->ledger->saveRetainer($this->telco, ['amount' => 50000, 'cycle' => 'monthly', 'due_day' => 5, 'starts_on' => '2026-12-01', ...$with], $this->admin, Retainer::first());
     $this->pay = fn (int $pesos, array $with = []) => $this->ledger->record($this->telco, TransactionType::Payment, ['amount' => $pesos, 'occurred_on' => '2026-12-08', 'method' => 'bank', ...$with], $this->admin);
     $this->account = fn () => $this->ledger->account(Telco::find($this->telco->id));
     $this->tab = fn () => livewire(TransactionsRelationManager::class, ['ownerRecord' => $this->telco, 'pageClass' => ViewTelco::class]);
@@ -105,7 +108,7 @@ it('covers the oldest charges first', function () {
     ($this->pay)(70000);
     [$november, $december] = Transaction::orderBy('id')->pluck('id')->all();
 
-    expect(($this->account)())->toBe(['balance' => 3000000, 'overdue' => 3000000, 'unpaid' => [$november => 0, $december => 3000000], 'status' => PaymentStatus::Overdue]);
+    expect(Arr::except(($this->account)(), 'accounts'))->toBe(['balance' => 3000000, 'overdue' => 3000000, 'unpaid' => [$november => 0, $december => 3000000], 'status' => PaymentStatus::Overdue]);
 });
 
 it('says how a company stands', function (PaymentStatus $expected, string $today, array $payments) {
@@ -187,15 +190,18 @@ it('compares included hours with the time staff logged this period', function ()
 
     expect($this->ledger->minutesUsed($retainer))->toBe(90);
     $this->actingAs($this->admin);
-    ($this->tab)()->assertSee('1 h 30 min of 10 h');
+    livewire(RetainersRelationManager::class, ['ownerRecord' => $this->telco, 'pageClass' => ViewTelco::class])->assertSee('1 h 30 min of 10 h');
 });
 
 it('lets an admin set up a retainer and record a payment with proof', function () {
     $this->actingAs($this->admin);
 
+    livewire(RetainersRelationManager::class, ['ownerRecord' => $this->telco, 'pageClass' => ViewTelco::class])
+        ->callTableAction('add', data: ['amount' => '50000', 'cycle' => 'monthly', 'starts_on' => '2026-12-01', 'due_day' => 5])->assertHasNoTableActionErrors()
+        ->assertSee('Monthly retainer')->assertSee('₱50,000.00 monthly');
+
     ($this->tab)()
-        ->callTableAction('retainer', data: ['amount' => '50000', 'cycle' => 'monthly', 'starts_on' => '2026-12-01', 'due_day' => 5])->assertHasNoTableActionErrors()
-        ->assertSee('They owe ₱50,000.00, ₱50,000.00 of it overdue')->assertSee('Retainer: ₱50,000.00 monthly')
+        ->assertSee('They owe ₱50,000.00, ₱50,000.00 of it overdue')->assertSee('Monthly retainer: ₱50,000.00 owed, ₱50,000.00 overdue')
         ->callTableAction('payment', data: ['amount' => '20000.50', 'occurred_on' => '2026-12-08', 'method' => 'gcash', 'reference' => 'G-1', 'proof_path' => UploadedFile::fake()->create('proof.pdf', 10, 'application/pdf')])->assertHasNoTableActionErrors()
         ->assertSee('They owe ₱29,999.50')->assertSee('₱29,999.50 left, was due Dec 5')->assertSee('Ref. G-1');
 

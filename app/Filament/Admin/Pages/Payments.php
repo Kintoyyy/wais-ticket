@@ -56,13 +56,14 @@ class Payments extends Page implements HasTable
 
         return $table
             ->query(Telco::query()->select('telcos.*')->selectSub($balance, 'balance')->selectSub($lastPaid, 'last_paid_on')
-                ->where(fn (Builder $q) => $q->whereHas('retainer')->orWhereHas('transactions'))->with(['retainer', 'transactions']))
+                ->where(fn (Builder $q) => $q->whereHas('retainers')->orWhereHas('transactions'))->with(['retainers.payee', 'transactions']))
             ->defaultSort('balance', 'desc')
             ->recordUrl(fn (Telco $record) => TelcoResource::getUrl('view', ['record' => $record, 'relation' => 'payments']))
             ->emptyStateHeading('No payments yet')->emptyStateDescription('Open a company, then its Payments tab, to record one or set up a retainer.')
             ->columns([
                 TextColumn::make('name')->label('Company')->searchable()->sortable()
-                    ->description(fn (Telco $record) => $record->retainer ? Ledger::pesos($record->retainer->amount).' '.strtolower($record->retainer->cycle->getLabel()) : 'No retainer'),
+                    ->description(fn (Telco $record) => $record->retainers->isEmpty() ? 'No retainer'
+                        : $record->retainers->map(fn ($r) => $r->name().': '.Ledger::pesos($r->amount).' '.strtolower($r->cycle->getLabel()))->implode(' · ')),
                 TextColumn::make('status')->badge()->state(fn (Telco $record) => app(Ledger::class)->account($record)['status']),
                 TextColumn::make('balance')->label('Owes')->alignEnd()->sortable()->formatStateUsing(fn (int|string $state) => Ledger::pesos((int) $state)),
                 TextColumn::make('last_paid_on')->label('Last payment')->date('M j, Y')->placeholder('None')->sortable()->visibleFrom('md'),

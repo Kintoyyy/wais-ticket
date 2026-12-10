@@ -7,6 +7,7 @@ use App\Filament\Admin\Pages\Payments;
 use App\Models\Retainer;
 use App\Models\User;
 use App\Notifications\StaffAlert;
+use App\Services\Billing\Bills;
 use App\Services\Billing\Ledger;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Notification;
@@ -16,9 +17,9 @@ class CheckPayments extends Command
 {
     protected $signature = 'payments:check';
 
-    protected $description = 'Add retainer charges and remind admins about unpaid ones';
+    protected $description = 'Add retainer charges, email companies their bills, and remind admins about unpaid ones';
 
-    public function handle(Ledger $ledger): int
+    public function handle(Ledger $ledger, Bills $bills): int
     {
         $failed = 0;
 
@@ -30,6 +31,14 @@ class CheckPayments extends Command
                 report($e);
                 $failed++;
             }
+        }
+
+        // Bills for companies, by email.
+        try {
+            $bills->sendDue();
+        } catch (Throwable $e) {
+            report($e);
+            $failed++;
         }
 
         $admins = User::whereNull('telco_id')->where('is_active', true)->where('role', Role::Admin)->get();

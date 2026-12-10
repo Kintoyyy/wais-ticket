@@ -7,6 +7,7 @@ use App\Models\User;
 use App\Services\Pager\Semaphore;
 use Closure;
 use Filament\Forms\Components\CheckboxList;
+use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
 use Filament\Schemas\Schema;
 use Illuminate\Support\Arr;
@@ -20,6 +21,9 @@ class StaffProfile extends Profile
             $this->getNameFormComponent(),
             $this->getEmailFormComponent(),
             self::mobileField(),
+            Textarea::make('payment_details')->label('How companies pay me')->rows(3)->maxLength(1000)
+                ->placeholder("GCash 0917 123 4567, Juan D.\nBPI Savings 1234 5678 90")
+                ->helperText('Printed on bills for retainers and projects paid to you.'),
             CheckboxList::make('emails')->label('Emails I get')->options(User::EMAIL_KINDS)
                 ->helperText('You still see everything in the bell and on Telegram. Invitations and password resets always come.'),
             $this->getPasswordFormComponent(),

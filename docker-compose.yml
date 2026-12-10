@@ -13,6 +13,8 @@ x-app: &app
     # Where the app leaves a note that GitHub has new code.
     - ./updates:/updates
     - uploads:/app/storage/app
+    # The site's files, shared with "web". The app fills it when it starts.
+    - public:/public
   depends_on:
     db:
       condition: service_healthy
@@ -29,12 +31,23 @@ services:
     ports: ["${HTTP_LISTEN:-127.0.0.1:8000}:8000"]
     volumes:
       - uploads:/uploads:ro
+      - public:/app/public:ro
     depends_on: [app, live]
     logging: *logging
 
+  # During an update the new one starts beside the old one, which then finishes its requests and stops.
   app:
     <<: *app
     build: { context: ., target: app, labels: { wais-ticket: "yes" } }
+    # PHP-FPM's graceful stop: no request is cut off.
+    stop_signal: SIGQUIT
+    stop_grace_period: 130s
+    healthcheck:
+      test: ["CMD", "php", "-r", "exit(@fsockopen('127.0.0.1', 9000) ? 0 : 1);"]
+      interval: 2s
+      timeout: 3s
+      retries: 3
+      start_period: 120s
 
   # Email, LibreNMS and other background work.
   queue:
@@ -82,3 +95,4 @@ services:
 volumes:
   uploads:
   database:
+  public:

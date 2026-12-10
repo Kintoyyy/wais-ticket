@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\AttachmentController;
+use App\Http\Controllers\BillController;
 use App\Http\Controllers\DeviceGraphController;
 use App\Http\Controllers\GithubWebhookController;
 use App\Http\Controllers\InboxFileController;
@@ -10,6 +11,7 @@ use App\Http\Controllers\PagerAnswerController;
 use App\Http\Controllers\PaymentProofController;
 use App\Http\Controllers\ReportController;
 use App\Http\Controllers\StatementController;
+use App\Http\Controllers\SubmittedProofController;
 use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Support\Facades\Route;
 
@@ -30,6 +32,14 @@ Route::get('/companies/{telco}/statement', StatementController::class)
 Route::get('/payments/{transaction}/proof', PaymentProofController::class)
     ->middleware('auth')
     ->name('payments.proof');
+
+Route::get('/bills/{transaction}', BillController::class)
+    ->middleware('auth')
+    ->name('bills.pdf');
+
+Route::get('/payments/sent/{submission}/proof', SubmittedProofController::class)
+    ->middleware('auth')
+    ->name('payments.sent-proof');
 
 Route::get('/alerts/latest', LatestAlertController::class)
     ->middleware('auth')

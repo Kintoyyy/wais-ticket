@@ -105,9 +105,19 @@ class Telco extends Model
         return $this->hasMany(MonthlyReport::class);
     }
 
-    public function retainer(): HasOne
+    public function retainers(): HasMany
     {
-        return $this->hasOne(Retainer::class);
+        return $this->hasMany(Retainer::class);
+    }
+
+    public function projects(): HasMany
+    {
+        return $this->hasMany(Project::class);
+    }
+
+    public function paymentSubmissions(): HasMany
+    {
+        return $this->hasMany(PaymentSubmission::class);
     }
 
     public function transactions(): HasMany

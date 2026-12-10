@@ -17,7 +17,7 @@ class Transaction extends Model
 
     protected $guarded = ['id'];
 
-    private const CHANGEABLE = ['voided_at', 'voided_by_id', 'void_reason', 'reminded_on', 'updated_at'];
+    private const CHANGEABLE = ['voided_at', 'voided_by_id', 'void_reason', 'reminded_on', 'billed_at', 'company_reminded_on', 'updated_at'];
 
     protected function casts(): array
     {
@@ -31,6 +31,8 @@ class Transaction extends Model
             'period_end' => 'immutable_date',
             'reminded_on' => 'immutable_date',
             'voided_at' => 'datetime',
+            'billed_at' => 'datetime',
+            'company_reminded_on' => 'immutable_date',
         ];
     }
 
@@ -66,6 +68,37 @@ class Transaction extends Model
     public function retainer(): BelongsTo
     {
         return $this->belongsTo(Retainer::class);
+    }
+
+    public function project(): BelongsTo
+    {
+        return $this->belongsTo(Project::class);
+    }
+
+    /** The bill's number, as printed. */
+    public function billNumber(): string
+    {
+        return sprintf('B-%06d', $this->id);
+    }
+
+    /** What the charge is for, as a bill names it. */
+    public function describe(): string
+    {
+        return match (true) {
+            $this->project_id !== null => $this->project->title.($this->note ? ": {$this->note}" : ''),
+            $this->retainer_id !== null => $this->retainer->name().($this->period() ? ", {$this->period()}" : ''),
+            default => $this->note ?: $this->type->getLabel(),
+        };
+    }
+
+    /** Which retainer or project it is for, or null for anything owed. */
+    public function account(): ?string
+    {
+        return match (true) {
+            $this->project_id !== null => "project:{$this->project_id}",
+            $this->retainer_id !== null => "retainer:{$this->retainer_id}",
+            default => null,
+        };
     }
 
     public function createdBy(): BelongsTo

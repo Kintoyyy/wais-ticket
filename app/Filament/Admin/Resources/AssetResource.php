@@ -9,6 +9,7 @@ use App\Livewire\DeviceMonitor;
 use App\Livewire\HistoryLog;
 use App\Models\Asset;
 use App\Models\MonitorAlert;
+use App\Models\Site;
 use App\Services\Ai\Assistant;
 use App\Services\Reports\MonthlyReports;
 use App\Services\Support\History;
@@ -67,6 +68,10 @@ class AssetResource extends Resource
         return $schema->components([
             TextInput::make('name')->required()->maxLength(255)->disabled(fn (?Asset $record) => $record?->librenms_device_id !== null),
             TextInput::make('ip')->label('IP address')->ip()->disabled(fn (?Asset $record) => $record?->librenms_device_id !== null),
+            Select::make('site_id')->label('Location')->placeholder('None')
+                ->options(fn (?Asset $record) => $record ? Site::where('telco_id', $record->telco_id)->orderBy('name')->pluck('name', 'id') : [])
+                ->disabled(fn (?Asset $record) => $record?->librenms_device_id !== null)
+                ->helperText(fn (?Asset $record) => $record?->librenms_device_id !== null ? 'From LibreNMS.' : 'Add places under the company\'s Locations tab.'),
             Select::make('in_scope')->label('Do we support this device?')->placeholder('Decide by type')->options([1 => 'Yes', 0 => 'No'])
                 ->helperText('By default, MikroTik and servers are supported. Only supported devices open tickets automatically.'),
             Textarea::make('notes')->rows(3)->columnSpanFull()

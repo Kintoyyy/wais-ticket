@@ -45,8 +45,12 @@ class DeviceSync
 
             $site = Site::updateOrCreate(
                 ['librenms_connection_id' => $connection->id, 'librenms_location_id' => (int) $location['id']],
-                ['telco_id' => $connection->telco_id, 'name' => $this->text($name),
-                    'lat' => $location['lat'] ?? null, 'lng' => $location['lng'] ?? null],
+                [
+                    'telco_id' => $connection->telco_id, 'name' => $this->text($name),
+                    // Coordinates we entered here stay, unless LibreNMS has its own.
+                    ...(is_numeric($location['lat'] ?? null) && is_numeric($location['lng'] ?? null)
+                        ? ['lat' => $location['lat'], 'lng' => $location['lng']] : []),
+                ],
             );
             $sites['id'][(int) $location['id']] = $site->id;
             $sites['name'][$name] = $site->id;

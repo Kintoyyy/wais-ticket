@@ -36,9 +36,7 @@ class CompanyArchive
             $telco->update(['is_active' => true]);
             $telco->users()->where('disabled_with_company', true)->update(['is_active' => true, 'disabled_with_company' => false]);
 
-            if ($telco->retainer) {
-                $this->ledger->skipMissed($telco->retainer);
-            }
+            $telco->retainers->each(fn ($retainer) => $this->ledger->skipMissed($retainer));
         });
     }
 
