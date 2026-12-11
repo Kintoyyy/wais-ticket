@@ -135,7 +135,7 @@ it('links tunnels directly to Cloudflare and shows Cloudflared status on the com
     $tunnel->update(['telco_id' => $this->bits->id]);
     CloudflareHostname::refreshCompanies();
 
-    $expectedUrl = 'https://one.dash.cloudflare.com/acc1/networks/tunnels/cfd_tunnel/'.TUNNEL.'/edit';
+    $expectedUrl = 'https://dash.cloudflare.com/acc1/tunnels/'.TUNNEL.'/overview';
     expect($tunnel->dashboardUrl())->toBe($expectedUrl);
 
     $this->actingAs($this->admin);
@@ -178,7 +178,7 @@ it('opens a ticket when a linked cloudflared tunnel goes down and keeps it open 
     expect($ticket->telco_id)->toBe($this->bits->id)
         ->and($ticket->severity)->toBe(Severity::S2)
         ->and($ticket->subject)->toBe('Cloudflared tunnel down: bits-core')
-        ->and($ticket->description)->toContain('0 active connections', 'pve.bitsfiber.ph', 'one.dash.cloudflare.com/acc1/networks/tunnels/cfd_tunnel/'.TUNNEL.'/edit')
+        ->and($ticket->description)->toContain('0 active connections', 'pve.bitsfiber.ph', 'dash.cloudflare.com/acc1/tunnels/'.TUNNEL.'/overview')
         ->and($ticket->status)->toBe(TicketStatus::New);
 
     // Company overview reflects the down tunnel.

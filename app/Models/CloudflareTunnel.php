@@ -48,13 +48,13 @@ class CloudflareTunnel extends Model
         return ['healthy' => 'success', 'degraded' => 'warning', 'down' => 'danger'][$this->status] ?? 'gray';
     }
 
-    /** This tunnel in the Cloudflare Zero Trust dashboard. */
+    /** This tunnel in the Cloudflare dashboard. */
     public function dashboardUrl(): ?string
     {
         $account = config('services.cloudflare.account_id') ?: Cache::get('cloudflare.account_id');
 
         return $account && $this->tunnel_id
-            ? "https://one.dash.cloudflare.com/{$account}/networks/tunnels/cfd_tunnel/{$this->tunnel_id}/edit"
+            ? "https://dash.cloudflare.com/{$account}/tunnels/{$this->tunnel_id}/overview"
             : null;
     }
 }
