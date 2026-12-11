@@ -20,6 +20,7 @@ use App\Models\Telco;
 use App\Models\Ticket;
 use App\Models\User;
 use App\Notifications\MonitoringDown;
+use App\Notifications\TicketAlert;
 use App\Services\LibreNms\AlertTicketService;
 use App\Services\LibreNms\Fault;
 use App\Services\LibreNms\LibreNmsClient;
@@ -231,12 +232,69 @@ it('opens one ticket for a mass outage, including late arrivals', function () {
 });
 
 it('puts several alerts on a device, or behind a dead parent, on one ticket', function () {
-    $this->nms->device(1)->device(2, 'linux', 1)->device(3)->raise(2)->raise(1)->raise(3);
+    $this->nms->device(1)->device(2, 'linux', 1)->device(3)->raise(1);
     ($this->sync)();
+    ($this->run)(8);
+
+    // 30 minutes later, a child behind the dead parent still joins router1's ticket,
+    // while an unrelated device opens its own ticket.
+    $this->travel(30)->minutes();
+    $this->nms->raise(2)->raise(3);
     ($this->run)(8);
 
     expect(Ticket::count())->toBe(2)
         ->and(Ticket::where('subject', 'like', 'router1%')->sole()->alerts()->pluck('device_id')->sort()->values()->all())->toBe([1, 2]);
+});
+
+it('automatically combines alerts from multiple devices going down around the same time into one ticket', function () {
+    $this->nms->device(1)->device(2)->device(3)->device(4);
+    ($this->sync)();
+
+    $this->nms->raise(1)->raise(2);
+    ($this->run)(7);
+
+    $ticket = Ticket::sole();
+    expect($ticket)->severity->toBe(Severity::S2)->subject->toContain('router1: Device down (+1 more)')
+        ->and($ticket->alerts()->pluck('device_id')->sort()->values()->all())->toBe([1, 2]);
+
+    // More devices going down a few minutes later join the same ticket automatically.
+    $this->nms->raise(3)->raise(4);
+    ($this->run)(7);
+
+    expect(Ticket::count())->toBe(1)
+        ->and($ticket->alerts()->pluck('device_id')->sort()->values()->all())->toBe([1, 2, 3, 4]);
+});
+
+it('throttles duplicate LibreNMS notifications and skips re-paging on quick flaps', function () {
+    $supervisor = User::factory()->role(Role::Supervisor)->create();
+    $tickets = app(TicketService::class);
+
+    $first = $tickets->create([
+        'telco_id' => $this->conn->telco_id,
+        'subject' => 'router1: Link Down',
+        'description' => 'x',
+        'severity' => Severity::S2,
+    ], TicketSource::LibreNms, null);
+
+    $second = $tickets->create([
+        'telco_id' => $this->conn->telco_id,
+        'subject' => 'router2: Link Down',
+        'description' => 'x',
+        'severity' => Severity::S2,
+    ], TicketSource::LibreNms, null);
+
+    // Same company within 15 min: only one TicketAlert sent, and second ticket doesn't start a second pager loop.
+    Notification::assertSentToTimes($supervisor, TicketAlert::class, 1);
+    expect($first->fresh()->urgent_since)->not->toBeNull()
+        ->and($second->fresh()->urgent_since)->toBeNull();
+
+    // Flapping: staff acknowledges, ticket resolves, then LibreNMS reopens it 10 minutes later without re-paging.
+    $tickets->acknowledge($first->fresh(), $supervisor);
+    $tickets->changeStatus($first->fresh(), TicketStatus::Resolved, null, CloseReason::Recovered);
+    $this->travel(10)->minutes();
+    $tickets->changeStatus($first->fresh(), TicketStatus::Open, null);
+
+    expect($first->fresh()->acknowledged_at)->not->toBeNull();
 });
 
 it('never mistakes a failed check for a recovery, and warns staff once', function (int $status) {

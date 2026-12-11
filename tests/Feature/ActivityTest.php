@@ -215,3 +215,16 @@ it('inserts saved replies for staff only', function () {
     $this->actingAs($this->staff);
     livewire(TicketConversation::class, ['record' => $this->ticket])->call('insertReply', $saved->id)->assertForbidden();
 });
+
+it('highlights LibreNMS recovered messages in green', function () {
+    $tickets = app(TicketService::class);
+    $tickets->reply($this->ticket, null, "LibreNMS: new alert\n• alta-csw1: Link Down", false, TicketSource::LibreNms);
+    $tickets->reply($this->ticket, null, "LibreNMS: recovered\n• alta-csw1: Link Down", false, TicketSource::LibreNms);
+    ($this->reply)($this->staff, false, 'LibreNMS: recovered manually');
+
+    $component = livewire(TicketConversation::class, ['record' => $this->ticket]);
+    $rows = collect($component->viewData('timeline'))->whereNotNull('body')->values();
+
+    expect($rows->pluck('recovered')->all())->toBe([false, true, false]);
+    $component->assertSeeHtml('wt-recovered');
+});

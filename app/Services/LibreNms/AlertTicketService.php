@@ -20,8 +20,11 @@ use Illuminate\Support\Facades\DB;
 /** Turns LibreNMS alerts into tickets, without flooding the queue. */
 class AlertTicketService
 {
-    /** Devices failing within this many minutes of each other count as one outage. */
+    /** Devices failing within this many minutes of each other count as one incident. */
     private const MASS_MINUTES = 5;
+
+    /** A new critical alert for the same company within this many minutes joins the active LibreNMS ticket. */
+    private const RELATED_MINUTES = 15;
 
     /** An alert can slip between two state queries, so one missed fetch is not yet a recovery. */
     private const MISSED_SECONDS = 90;
@@ -170,10 +173,10 @@ class AlertTicketService
             }
         }
 
-        $this->openMassOutage($connection, $waiting->where('ticket_id', null), $ready()->first());
+        $this->openCombined($connection, $waiting->where('ticket_id', null), $ready()->first());
 
         foreach ($ready() as $alert) {
-            // Checked again: a ticket opened a moment ago may be for this device or its parent.
+            // Checked again: a ticket opened a moment ago may be for this device, its parent, or the same company.
             if ($ticket = $this->existingTicket($alert)) {
                 $this->join($alert, $ticket);
             } else {
@@ -182,7 +185,7 @@ class AlertTicketService
         }
     }
 
-    private function openMassOutage(LibrenmsConnection $connection, Collection $waiting, ?MonitorAlert $first): void
+    private function openCombined(LibrenmsConnection $connection, Collection $waiting, ?MonitorAlert $first): void
     {
         if (! $first) {
             return;
@@ -190,10 +193,18 @@ class AlertTicketService
 
         $start = $waiting->min('raised_at');
         $together = $waiting->filter(fn (MonitorAlert $a) => $a->raised_at->lte($start->copy()->addMinutes(self::MASS_MINUTES)));
+        $devices = $together->unique('device_id')->count();
 
-        if ($together->unique('device_id')->count() >= max(2, $connection->mass_outage_devices)) {
-            $this->createTicket($together->values());
+        if ($devices < 2) {
+            return;
         }
+
+        $isMass = $devices >= max(2, $connection->mass_outage_devices);
+        $this->createTicket($together->values(), with: $isMass ? [] : [
+            'severity' => $first->severity === 'critical' ? Severity::S2 : Severity::S3,
+            'subject' => mb_substr(($first->asset?->name ?? "Device {$first->device_id}").": {$first->rule_name} (+".($devices - 1).' more)', 0, 255),
+            'answers' => null,
+        ]);
     }
 
     private function existingTicket(MonitorAlert $alert): ?Ticket
@@ -216,10 +227,16 @@ class AlertTicketService
             ->oldest('id')->first();
 
         // A mass outage still unfolding.
-        return $ticket ?? $active()->where('answers->mass_outage', true)
+        $ticket ??= $active()->where('answers->mass_outage', true)
             ->where('created_at', '>=', now()->subMinutes(30))
             ->whereHas('alerts', fn (Builder $q) => $q->whereNotNull('open_key'))
             ->latest('id')->first();
+
+        // Another device on the same company went down around the same time: combine into one ticket.
+        return $ticket ?? $active()
+            ->where('created_at', '>=', now()->subMinutes(self::RELATED_MINUTES))
+            ->whereHas('alerts', fn (Builder $q) => $q->whereNotNull('open_key'))
+            ->oldest('id')->first();
     }
 
     private function join(MonitorAlert $alert, Ticket $ticket): void

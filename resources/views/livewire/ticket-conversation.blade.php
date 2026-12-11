@@ -105,6 +105,8 @@
         .wt-starts.wt-ours .wt-bubble { border-top-right-radius: .25rem; }
         .wt-internal .wt-bubble { background: #fef3c7; border: 1px dashed #b45309; color: #713f12; }
         .dark .wt-internal .wt-bubble { background: #3a2a0b; border-color: #d97706; color: #fde68a; }
+        .wt-recovered .wt-bubble { background: #dcfce7; border-color: #16a34a; color: #14532d; }
+        .dark .wt-recovered .wt-bubble { background: #052e16; border-color: #16a34a; color: #bbf7d0; }
         .wt-reply { position: relative; border-top: 1px solid rgb(128 128 128 / .3); padding: .75rem; }
         .wt-fields { max-height: 35dvh; overflow-y: auto; padding: 2px; }
         .wt-fields .fi-sc { gap: .5rem; }
@@ -157,7 +159,7 @@
             @elseif (isset($row['event']))
                 <div class="wt-event" wire:key="{{ $row['key'] }}">{{ $row['event'] }} · {{ $row['at']->format('g:i A') }}</div>
             @else
-                <div wire:key="{{ $row['key'] }}" @class(['wt-msg', 'wt-ours' => $row['ours'], 'wt-starts' => $row['starts'], 'wt-internal' => $row['internal']])>
+                <div wire:key="{{ $row['key'] }}" @class(['wt-msg', 'wt-ours' => $row['ours'], 'wt-starts' => $row['starts'], 'wt-internal' => $row['internal'], 'wt-recovered' => $row['recovered']])>
                     @if ($row['starts'])
                         @unless ($row['ours'])
                             <div class="wt-face" aria-hidden="true">@if ($row['avatar'])<img src="{{ $row['avatar'] }}" alt="">@else{{ str($row['name'])->explode(' ')->map(fn ($word) => mb_substr($word, 0, 1))->take(2)->implode('') }}@endif</div>

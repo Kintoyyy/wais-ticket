@@ -300,6 +300,7 @@ class TicketConversation extends Component implements HasActions, HasSchemas
             'avatar' => $author?->avatarUrl(),
             'name' => $author?->name ?? TicketSource::tryFrom($message->channel)?->getLabel() ?? 'System',
             'body' => $message->body, 'internal' => $message->is_internal, 'files' => $message->attachments,
+            'recovered' => $author === null && $message->channel === TicketSource::LibreNms->value && str_starts_with($message->body, 'LibreNMS: recovered'),
         ];
     }
 

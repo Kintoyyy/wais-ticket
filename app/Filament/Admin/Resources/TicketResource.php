@@ -14,6 +14,7 @@ use App\Livewire\ConfigHistory;
 use App\Livewire\DeviceHealth;
 use App\Livewire\DevicePanel;
 use App\Livewire\TicketConversation;
+use App\Livewire\TicketTimeline;
 use App\Models\Asset;
 use App\Models\IssueType;
 use App\Models\Telco;
@@ -148,6 +149,7 @@ class TicketResource extends Resource
                         ->formatStateUsing(fn (string $state) => new HtmlString(nl2br(e($state)))),
                     TextEntry::make('followUpTo.number')->label('Follow-up to')->visible(fn ($state) => filled($state)),
                 ]),
+                Section::make('Timeline')->icon('heroicon-o-clock')->compact()->collapsible()->schema([Livewire::make(TicketTimeline::class)->key('timeline')]),
                 Section::make('Work needing approval')->visible(fn (Ticket $record) => $record->changeRequests()->exists())->schema([View::make('filament.changes')]),
                 Section::make('Device')->visible(fn (Ticket $record) => $record->asset_id !== null)->schema([
                     Livewire::make(DevicePanel::class)->key('device'),

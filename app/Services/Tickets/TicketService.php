@@ -30,6 +30,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Notifications\DatabaseNotification;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Notification;
@@ -45,6 +46,12 @@ class TicketService
     public const ATTACHMENT_DISK = 'local';
 
     public const ATTACHMENT_DIR = 'ticket-attachments';
+
+    /** Suppresses back-to-back LibreNMS ticket alerts and parallel paging for the same company. */
+    private const LIBRENMS_ALERT_COOLDOWN_MINUTES = 15;
+
+    /** Keeps a flapping LibreNMS ticket from ringing phones again straight away. */
+    private const LIBRENMS_FLAP_COOLDOWN_MINUTES = 30;
 
     public const ATTACHMENT_TYPES = [
         'image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/heic', 'image/heif',
@@ -104,7 +111,7 @@ class TicketService
                 $this->record($ticket, 'assigned', null, ['to' => $assignee->name, 'auto' => true]);
             }
 
-            if ($ticket->severity->isUrgent()) {
+            if ($ticket->severity->isUrgent() && ! $this->alreadyPagingCompany($ticket)) {
                 $this->markUrgent($ticket, $actor);
             }
 
@@ -208,7 +215,7 @@ class TicketService
                 // Reopened, so it can be late all over again.
                 Escalation::where('ticket_id', $ticket->id)->where('kind', 'like', 'resolve%')->delete();
 
-                if ($ticket->severity->isUrgent()) {
+                if ($ticket->severity->isUrgent() && ! ($ticket->source === TicketSource::LibreNms && $actor === null && $ticket->urgent_since?->gte(now()->subMinutes(self::LIBRENMS_FLAP_COOLDOWN_MINUTES)))) {
                     $this->markUrgent($ticket, $actor);
                 }
             }
@@ -562,10 +569,35 @@ class TicketService
         Notification::send($people->reject(fn (User $user) => $user->is($actor) || in_array(strtolower($user->email), $except, true)), new CompanyTicketUpdate($ticket, $what, $message));
     }
 
+    /** Avoids starting a second parallel pager loop when this company's LibreNMS incident is already being paged. */
+    private function alreadyPagingCompany(Ticket $ticket): bool
+    {
+        if ($ticket->source !== TicketSource::LibreNms) {
+            return false;
+        }
+
+        return Ticket::active()
+            ->where('telco_id', $ticket->telco_id)
+            ->where('source', TicketSource::LibreNms)
+            ->whereKeyNot($ticket->id)
+            ->where('urgent_since', '>=', now()->subMinutes(self::LIBRENMS_ALERT_COOLDOWN_MINUTES))
+            ->exists();
+    }
+
     private function notify(Collection $people, Ticket $ticket, string $what, ?User $actor): void
     {
         $people = $people->unique('id')->filter(fn (User $u) => $u->isStaff() && $u->is_active && $u->id !== $actor?->id);
 
-        Notification::send($people, new TicketAlert($ticket, $what));
+        if ($ticket->source === TicketSource::LibreNms && $what === 'new') {
+            $people = $people->filter(fn (User $u) => Cache::add(
+                "librenms:alert:{$ticket->telco_id}:{$u->id}",
+                true,
+                now()->addMinutes(self::LIBRENMS_ALERT_COOLDOWN_MINUTES),
+            ));
+        }
+
+        if ($people->isNotEmpty()) {
+            Notification::send($people, new TicketAlert($ticket, $what));
+        }
     }
 }
