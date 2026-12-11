@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\AttachmentController;
+use App\Http\Controllers\BackupDownloadController;
 use App\Http\Controllers\BillController;
 use App\Http\Controllers\DeviceGraphController;
 use App\Http\Controllers\GithubWebhookController;
@@ -18,6 +19,11 @@ use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Support\Facades\Route;
 
 Route::redirect('/', '/portal');
+
+Route::get('/backups/{name}', BackupDownloadController::class)
+    ->middleware('auth')
+    ->where('name', 'wais-[0-9-]+(-[a-z-]+)?\\.zip')
+    ->name('backups.download');
 
 Route::get('/attachments/{attachment}', AttachmentController::class)
     ->middleware('auth')

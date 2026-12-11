@@ -8,6 +8,10 @@
 #   sudo ./deploy.sh auto-update
 #
 # Makes every push to GitHub update the server by itself.
+#
+#   sudo ./deploy.sh restore wais-2026-12-11-020000.zip
+#
+# Puts everything back as it was in that backup. Without a file name, it lists them.
 set -euo pipefail
 
 say() { printf '\n== %s\n' "$1"; }
@@ -271,7 +275,7 @@ deploy() {
     # The last point to turn back to if the new version goes wrong.
     if [[ -n $(docker compose ps --status running -q scheduler) ]]; then
         say 'Backing up'
-        docker compose exec -T -u www-data scheduler php artisan backup:run
+        docker compose exec -T -u www-data scheduler php artisan backup:run --label='before update'
     fi
 
     say 'Updating the database'
@@ -370,6 +374,31 @@ installed() {
     docker image prune -f --filter label=wais-ticket > /dev/null || true
 }
 
+restore() {
+    [[ $EUID -eq 0 ]] || fail 'Use sudo: sudo ./deploy.sh restore <file>'
+    [[ -f .env ]] || fail 'Install it first with sudo ./deploy.sh, then restore.'
+    docker compose up -d --wait db scheduler > /dev/null
+
+    if [[ -z ${1:-} ]]; then
+        docker compose exec -T -u www-data scheduler php artisan backup:list
+        fail 'Run it again with the file to restore: sudo ./deploy.sh restore <file>'
+    fi
+
+    local name
+    name=$(basename "$1")
+
+    # A file from somewhere else goes into the backup folder first.
+    if [[ ! -f backups/$name ]]; then
+        [[ -f $1 ]] || fail "There is no $1, and no $name in the backups folder."
+        cp "$1" "backups/$name"
+        docker compose exec -T scheduler chown www-data:www-data "/backups/$name"
+    fi
+
+    docker compose exec -u www-data scheduler php artisan backup:restore "$name"
+    # Workers start fresh, with nothing from before the restore in memory.
+    docker compose up -d --force-recreate --no-deps queue alerts scheduler live
+}
+
 ARGUMENTS=("$@")
 
 main() {
@@ -379,7 +408,8 @@ main() {
         '') deploy ;;
         auto-update) auto_update ;;
         from-github) from_github ;;
-        *) fail 'Use ./deploy.sh, or sudo ./deploy.sh auto-update' ;;
+        restore) restore "${2:-}" ;;
+        *) fail 'Use ./deploy.sh, sudo ./deploy.sh auto-update, or sudo ./deploy.sh restore <file>' ;;
     esac
 }
 

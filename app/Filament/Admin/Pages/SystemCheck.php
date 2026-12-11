@@ -12,6 +12,7 @@ use App\Filament\Admin\Pages\Settings\TelegramSettings;
 use App\Models\User;
 use App\Notifications\StaffAlert;
 use App\Services\Ai\Assistant;
+use App\Services\Backup\BackupRequests;
 use App\Services\Mail\InboundMail;
 use App\Services\Pager\Pager;
 use App\Services\Support\Settings;
@@ -143,11 +144,11 @@ class SystemCheck extends Page
     public function backUpNowAction(): Action
     {
         return Action::make('backUpNow')->label('Back up now')->size('sm')->icon('heroicon-m-arrow-down-tray')
-            ->requiresConfirmation()->modalHeading('Make a backup now?')->modalDescription('It runs in the background and takes a minute or two.')
+            ->requiresConfirmation()->modalHeading('Make a backup now?')->modalDescription('It starts within a minute and runs in the background.')
             ->modalSubmitActionLabel('Back up')
             ->action(function (): void {
-                Artisan::queue('backup:run');
-                FilamentNotification::make()->success()->title('Backing up')->body('Check back in a few minutes.')->send();
+                app(BackupRequests::class)->backUp(auth()->user());
+                FilamentNotification::make()->success()->title('Backing up within a minute')->body('Settings, Backups shows when it\'s done.')->send();
             });
     }
 

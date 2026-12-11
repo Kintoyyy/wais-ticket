@@ -20,6 +20,8 @@ Schedule::command('devices:check')->dailyAt(config('services.ai.check_at'))->tim
 Schedule::job(new SyncCloudflare)->hourlyAt(17)->when(fn () => CloudflareClient::enabled());
 Schedule::command('briefing:send')->dailyAt(config('support.briefing.at'))->timezone(config('app.display_timezone'));
 Schedule::command('backup:run')->dailyAt(config('support.backup.at'))->timezone(config('app.display_timezone'));
+// "Back up now" and restores from the Settings page.
+Schedule::command('backup:work')->everyMinute()->withoutOverlapping(240);
 Schedule::call(fn () => Cache::forever('scheduler.ran_at', now()->timestamp))->name('scheduler:heartbeat')->everyMinute();
 
 Schedule::command('model:prune', ['--model' => [AuditLog::class]])->dailyAt('03:30')->timezone(config('app.display_timezone'));
