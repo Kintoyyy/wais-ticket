@@ -30,6 +30,10 @@ class TeamResource extends Resource
     {
         return $schema->columns(1)->components([
             TextInput::make('name')->required()->maxLength(255)->unique(ignoreRecord: true),
+            TextInput::make('telegram_chat_id')->label('Telegram group chat ID')->maxLength(64)->regex('/^-?\d+$/')
+                ->placeholder('-1001234567890')
+                ->validationMessages(['regex' => 'Enter a numeric chat ID, like -1001234567890.'])
+                ->helperText('Optional. Urgent tickets and acknowledgements for this team are posted here instead of the default group.'),
             CheckboxList::make('users')->label('Members')->columns(2)
                 ->relationship('users', 'name', fn (Builder $query) => $query->whereNull('telco_id')->whereIn('role', Role::staff())),
         ]);
@@ -37,7 +41,11 @@ class TeamResource extends Resource
 
     public static function table(Table $table): Table
     {
-        return $table->columns([TextColumn::make('name'), TextColumn::make('users.name')->label('Members')->badge()->color('gray')]);
+        return $table->columns([
+            TextColumn::make('name'),
+            TextColumn::make('users.name')->label('Members')->badge()->color('gray'),
+            TextColumn::make('telegram_chat_id')->label('Telegram group')->placeholder('Default')->badge()->color('info'),
+        ]);
     }
 
     public static function getPages(): array

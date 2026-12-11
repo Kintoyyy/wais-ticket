@@ -3,10 +3,12 @@
 namespace App\Console\Commands;
 
 use App\Enums\Severity;
+use App\Enums\TicketSource;
 use App\Enums\TicketStatus;
 use App\Models\Escalation;
 use App\Models\Ticket;
 use App\Notifications\StaffAlert;
+use App\Services\Mail\TicketEmail;
 use App\Services\Support\OnCall;
 use App\Services\Support\SlaClock;
 use Illuminate\Console\Command;
@@ -21,7 +23,7 @@ class CheckSla extends Command
 
     public function handle(SlaClock $clock, OnCall $onCall): int
     {
-        Ticket::active()->where('status', '!=', TicketStatus::WaitingTelco)->with(['assignee', 'telco'])
+        Ticket::active()->where('status', '!=', TicketStatus::WaitingTelco)->with(['assignee', 'telco', 'site', 'asset', 'requester'])
             ->eachById(fn (Ticket $ticket) => $this->check($ticket, $clock, $onCall));
 
         return self::SUCCESS;
@@ -44,39 +46,71 @@ class CheckSla extends Command
         // Nobody to warn, or too urgent to rely on one person.
         $warn = $urgent || $assignee->isEmpty() ? $assignee->merge($onCall->people()) : $assignee;
         $everyone = $assignee->merge($onCall->people())->merge($onCall->supervisors());
+        // Automated monitoring tickets don't have a customer waiting for a reply once staff acknowledge them.
+        $needsReply = ! $ticket->first_responded_at && ! ($ticket->source === TicketSource::LibreNms && $ticket->acknowledged_at !== null);
 
-        if (! $ticket->first_responded_at) {
+        if ($needsReply) {
             if ($times['response_due']->isPast()) {
-                $this->raise($ticket, 'response_late', 'Late: nobody has replied yet', $everyone, true);
+                $this->raise(
+                    $ticket,
+                    'response_late',
+                    'Late: nobody has replied yet',
+                    $everyone,
+                    urgent: true,
+                    email: true,
+                    mailBody: "Reply was due {$times['response_due']->diffForHumans()}. No staff reply has been sent yet.",
+                );
 
                 $round = (int) floor($times['response_due']->diffInMinutes(now()) / max(1, config('support.late.repeat_minutes')));
 
                 if ($urgent && $round >= 1 && $round <= config('support.late.repeats')) {
-                    $this->raise($ticket, "response_late_{$round}", 'Still no reply', $everyone, true);
+                    // Bell and Telegram only; the first late notice already emailed everyone.
+                    $this->raise($ticket, "response_late_{$round}", 'Still no reply', $everyone, urgent: true, email: false);
                 }
             } elseif ($times['response_warn']->isPast()) {
-                $this->raise($ticket, 'response_warning', 'Reply due soon', $warn, $urgent);
+                // Early warnings stay in the bell and Telegram rather than emailing.
+                $this->raise($ticket, 'response_warning', 'Reply due soon', $warn, urgent: $urgent, email: false);
             }
         }
 
         if ($times['resolve_due']->isPast()) {
-            $this->raise($ticket, 'resolve_late', 'Late: not fixed yet', $everyone, true);
+            $this->raise(
+                $ticket,
+                'resolve_late',
+                'Late: not fixed yet',
+                $everyone,
+                urgent: true,
+                email: true,
+                mailBody: "Fix was due {$times['resolve_due']->diffForHumans()}. This ticket is still open.",
+            );
         } elseif ($times['resolve_warn']->isPast()) {
-            $this->raise($ticket, 'resolve_warning', 'Fix due soon', $warn, $urgent);
+            $this->raise($ticket, 'resolve_warning', 'Fix due soon', $warn, urgent: $urgent, email: false);
         }
     }
 
-    private function raise(Ticket $ticket, string $kind, string $title, Collection $people, bool $urgent): void
+    private function raise(Ticket $ticket, string $kind, string $title, Collection $people, bool $urgent, bool $email, ?string $mailBody = null): void
     {
         if (! Escalation::firstOrCreate(['ticket_id' => $ticket->id, 'kind' => $kind])->wasRecentlyCreated) {
             return;
         }
 
         Notification::send($people->unique('id'), new StaffAlert(
-            "{$title}: {$ticket->number}",
-            "{$ticket->telco->name} · {$ticket->subject} · {$ticket->severity->getLabel()}",
-            url("/admin/tickets/{$ticket->id}"),
-            $urgent,
+            title: "{$title}: {$ticket->number}",
+            body: "{$ticket->telco->name} · {$ticket->subject} · {$ticket->severity->getLabel()}",
+            url: url("/admin/tickets/{$ticket->id}"),
+            urgent: $urgent,
+            email: $email,
+            ticketId: $ticket->id,
+            subject: TicketEmail::subject($ticket),
+            heading: $ticket->subject,
+            mailBody: $mailBody,
+            thread: TicketEmail::thread($ticket->id),
+            preview: "{$title} · {$ticket->telco->name} · {$ticket->severity->getLabel()}",
+            badge: $title,
+            meta: TicketEmail::meta($ticket),
+            details: TicketEmail::description($ticket),
+            latest: TicketEmail::latestUpdate($ticket),
+            button: 'Open ticket',
         ));
     }
 }

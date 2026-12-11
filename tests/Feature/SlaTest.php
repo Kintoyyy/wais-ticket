@@ -151,3 +151,56 @@ it('lets the company rate finished work, and flags a low rating', function () {
     $stranger = User::factory()->forTelco(Telco::factory()->create())->create();
     expect(fn () => $this->tickets->rate($ticket, 1, null, $stranger))->toThrow(AuthorizationException::class);
 });
+
+it('emails only actual SLA breaches, not early warnings or repeat nudges', function () {
+    config(['support.urgent_emails' => true]);
+    $ticket = ($this->file)('s2');
+
+    // Warning at 75% (45m of 60m) -> bell/Telegram only, no email.
+    $this->travel(50)->minutes();
+    $this->artisan('tickets:check-sla');
+
+    $warning = Notification::sent($this->agent, StaffAlert::class)->last();
+    expect($warning->title)->toStartWith('Reply due soon')
+        ->and($warning->via($this->agent))->not->toContain('mail');
+
+    // Breach at 65m -> emails once, threaded to the ticket.
+    $this->travel(15)->minutes();
+    $this->artisan('tickets:check-sla');
+
+    $late = Notification::sent($this->boss, StaffAlert::class)->last();
+    $mail = $late->toMail($this->boss);
+    $html = (string) $mail->render();
+    expect($late->title)->toStartWith('Late')
+        ->and($late->via($this->boss))->toContain('mail')
+        ->and($mail->subject)->toBe("[{$ticket->number}] {$ticket->subject}")
+        ->and($html)->toContain('Reply was due')
+        ->and($html)->toContain($ticket->telco->name)
+        ->and($html)->toContain('Details');
+
+    // Repeat nudge 15m later -> bell/Telegram only, no second email.
+    $this->travel(15)->minutes();
+    $this->artisan('tickets:check-sla');
+
+    $repeat = Notification::sent($this->boss, StaffAlert::class)->last();
+    expect($repeat->title)->toStartWith('Still no reply')
+        ->and($repeat->via($this->boss))->not->toContain('mail');
+});
+
+it('stops response SLA alerts once a LibreNMS ticket is acknowledged', function () {
+    $ticket = $this->tickets->create([
+        'telco_id' => $this->telco->id,
+        'subject' => 'gran-udsw1: Link Down',
+        'description' => 'LibreNMS alert',
+        'severity' => Severity::S2->value,
+    ], TicketSource::LibreNms, null);
+    $ticket->update(['assignee_id' => $this->agent->id]);
+
+    $this->tickets->acknowledge($ticket, $this->agent);
+
+    $this->travel(70)->minutes();
+    $this->artisan('tickets:check-sla');
+
+    expect(($this->alerts)($this->agent))->toBe([])
+        ->and(($this->alerts)($this->boss))->toBe([]);
+});

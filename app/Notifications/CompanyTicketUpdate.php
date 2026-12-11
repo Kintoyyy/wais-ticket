@@ -104,7 +104,9 @@ class CompanyTicketUpdate extends Notification implements ShouldQueue
                 'footer' => $private || ! InboundMail::isOn() ? null : InboundMail::MARKER,
             ])
             ->withSymfonyMessage(function (Email $email) use ($host): void {
-                $email->getHeaders()->addIdHeader('References', "wt-{$this->ticket->id}.ticket@{$host}");
+                $threadId = "wt-{$this->ticket->id}.ticket@{$host}";
+                $email->getHeaders()->addIdHeader('In-Reply-To', $threadId);
+                $email->getHeaders()->addIdHeader('References', $threadId);
                 // Asks mail servers not to send "out of office" replies back to us.
                 $email->getHeaders()->addTextHeader('Auto-Submitted', 'auto-generated');
                 $email->getHeaders()->addTextHeader('X-Auto-Response-Suppress', 'All');

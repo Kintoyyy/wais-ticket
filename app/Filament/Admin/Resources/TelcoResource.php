@@ -9,6 +9,7 @@ use App\Filament\Admin\Resources\TelcoResource\RelationManagers as RM;
 use App\Livewire\AiHelp;
 use App\Livewire\ProxmoxOverview;
 use App\Models\AiNote;
+use App\Models\CloudflareTunnel;
 use App\Models\Telco;
 use App\Models\Ticket;
 use App\Models\ToolConnection;
@@ -116,13 +117,19 @@ class TelcoResource extends Resource
             View::make('filament.warnings')->columnSpanFull()
                 ->visible(fn (Telco $record) => $record->notes()->warnings()->exists() || $record->maintenanceWindows()->where('starts_at', '<=', now())->where('ends_at', '>=', now())->exists()),
             Group::make([
-                Section::make('Right now')->columns(['default' => 2, 'md' => 4])->schema([
+                Section::make('Right now')->columns(['default' => 2, 'md' => 5])->schema([
                     TextEntry::make('open')->label('Open tickets')->state(fn (Telco $record) => $active($record)->count()),
                     TextEntry::make('urgent')->label('Urgent')->state(fn (Telco $record) => $active($record)->whereIn('severity', [Severity::S1, Severity::S2])->count()),
                     TextEntry::make('alerts')->label('Open alerts')->state(fn (Telco $record) => $record->monitorAlerts()->unhandled()->count()),
                     TextEntry::make('monitoring')->label('LibreNMS')->badge()
                         ->state(fn (Telco $record) => self::monitoring($record)[0])->color(fn (Telco $record) => self::monitoring($record)[1])
                         ->tooltip(fn (Telco $record) => $record->librenmsConnection?->last_error),
+                    TextEntry::make('cloudflared')->label('Cloudflared')->badge()
+                        ->state(fn (Telco $record) => self::cloudflared($record)['label'])
+                        ->color(fn (Telco $record) => self::cloudflared($record)['color'])
+                        ->tooltip(fn (Telco $record) => self::cloudflared($record)['tooltip'])
+                        ->url(fn (Telco $record) => self::cloudflared($record)['url'], shouldOpenInNewTab: true)
+                        ->icon(fn (Telco $record) => self::cloudflared($record)['url'] ? 'heroicon-m-arrow-top-right-on-square' : null)->iconPosition('after'),
                     TextEntry::make('repeat')->label('Most reported devices, last 30 days')->columnSpanFull()->placeholder('None')
                         ->state(fn (Telco $record) => Ticket::where('telco_id', $record->id)->where('created_at', '>=', now()->subDays(30))->whereNotNull('asset_id')
                             ->selectRaw('asset_id, count(*) as total')->groupBy('asset_id')->havingRaw('count(*) > 1')->orderByDesc('total')->limit(3)->with('asset')->get()
@@ -190,6 +197,33 @@ class TelcoResource extends Resource
             $c->last_success_at !== null => ['Connected', 'success'],
             default => ['Waiting for first check', 'warning'],
         };
+    }
+
+    /** @return array{label: string, color: string, tooltip: ?string, url: ?string} */
+    private static function cloudflared(Telco $record): array
+    {
+        $tunnels = $record->cloudflareTunnels()->orderBy('name')->get();
+
+        if ($tunnels->isEmpty()) {
+            return ['label' => 'Not linked', 'color' => 'gray', 'tooltip' => null, 'url' => null];
+        }
+
+        $down = $tunnels->where('status', 'down');
+        $degraded = $tunnels->where('status', 'degraded');
+        $healthy = $tunnels->where('status', 'healthy');
+        $total = $tunnels->count();
+        $first = $down->first() ?? $degraded->first() ?? $tunnels->first();
+
+        [$label, $color] = match (true) {
+            $down->isNotEmpty() => [$total === 1 ? 'Down' : "{$down->count()} of {$total} down", 'danger'],
+            $degraded->isNotEmpty() => [$total === 1 ? 'Partly up' : "{$degraded->count()} of {$total} partly up", 'warning'],
+            $healthy->count() === $total => [$total === 1 ? 'Up' : "{$total} up", 'success'],
+            default => [$first->statusLabel(), $first->statusColor()],
+        };
+
+        $tooltip = $tunnels->map(fn (CloudflareTunnel $t): string => "{$t->name}: {$t->statusLabel()}".($t->connectors ? " ({$t->connectors} ".str('connection')->plural($t->connectors).')' : ''))->implode("\n");
+
+        return ['label' => $label, 'color' => $color, 'tooltip' => $tooltip, 'url' => $first->dashboardUrl()];
     }
 
     public static function table(Table $table): Table

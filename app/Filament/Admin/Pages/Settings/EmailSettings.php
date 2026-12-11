@@ -66,8 +66,8 @@ class EmailSettings extends SettingsPage
             ]),
             Section::make('Who gets emailed')->schema([
                 Toggle::make('support.email_companies')->label('Email companies when a ticket is opened, answered, fixed or closed')->helperText('When this is off, they still see it in the portal.'),
-                Toggle::make('support.ticket_emails')->label('Email our team about new and assigned tickets'),
-                Toggle::make('support.urgent_emails')->label('Email our team about urgent problems'),
+                Toggle::make('support.ticket_emails')->label('Email our team about new and assigned tickets')->helperText('Routine monitoring alerts stay in the bell and Telegram; only total outages (S1) and direct assignments are emailed.'),
+                Toggle::make('support.urgent_emails')->label('Email our team about urgent problems')->helperText('Early warnings and repeat nudges stay in the bell and Telegram; only actual late tickets and system failures are emailed.'),
             ]),
         ];
     }

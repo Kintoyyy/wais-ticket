@@ -11,13 +11,28 @@ class TelegramChannel
 {
     public function send(object $notifiable, Notification $notification): void
     {
+        $chatId = (string) ($notifiable->telegram_chat_id ?? '');
+
+        if ($chatId === '') {
+            return;
+        }
+
+        $this->sendToChat($chatId, $notification->toTelegram($notifiable));
+    }
+
+    public function sendToChat(string $chatId, string $text): void
+    {
         $token = config('services.telegram.bot_token');
+
+        if (blank($token) || blank($chatId)) {
+            return;
+        }
 
         // Errors are rethrown without the URL, which contains the bot token.
         try {
             $response = Http::timeout(10)->asJson()->post("https://api.telegram.org/bot{$token}/sendMessage", [
-                'chat_id' => $notifiable->telegram_chat_id,
-                'text' => $notification->toTelegram($notifiable),
+                'chat_id' => $chatId,
+                'text' => $text,
                 'disable_web_page_preview' => true,
             ]);
         } catch (ConnectionException) {

@@ -51,6 +51,8 @@ return [
 
     'telegram' => [
         'bot_token' => env('TELEGRAM_BOT_TOKEN'),
+        // Optional fallback group/channel chat ID (e.g. -1001234567890) for team-wide urgent alerts.
+        'group_chat_id' => env('TELEGRAM_GROUP_CHAT_ID'),
     ],
 
     /** The inbox our staff read and answer. */

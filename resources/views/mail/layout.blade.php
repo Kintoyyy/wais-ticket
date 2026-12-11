@@ -8,7 +8,7 @@
     <title>{{ $heading }}</title>
 </head>
 <body style="margin:0;padding:0;background:#eef2f1;font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#1f2937">
-@hasSection('preview')<div style="display:none;max-height:0;overflow:hidden;opacity:0">@yield('preview')</div>@endif
+@hasSection('preview')<div style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all">@yield('preview'){{ str_repeat("\u{200C}\u{00A0}", 40) }}</div>@endif
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#eef2f1">
     <tr><td align="center" style="padding:28px 12px">
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:580px">

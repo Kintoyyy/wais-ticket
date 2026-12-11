@@ -2,9 +2,13 @@
 
 namespace App\Services\Cloudflare;
 
+use App\Enums\Severity;
+use App\Enums\TicketSource;
 use App\Models\CloudflareHostname;
 use App\Models\CloudflareTunnel;
 use App\Models\CloudflareZone;
+use App\Models\Ticket;
+use App\Services\Tickets\TicketService;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 
@@ -14,7 +18,7 @@ class CloudflareSync
     /** Only records that a browser can open. */
     private const TYPES = ['A', 'AAAA', 'CNAME'];
 
-    public function __construct(private CloudflareClient $client) {}
+    public function __construct(private CloudflareClient $client, private TicketService $tickets) {}
 
     /** @return array{at: string, zones: int, hostnames: int, tunnels: int, warnings: list<string>, error: ?string} */
     public function run(): array
@@ -64,6 +68,10 @@ class CloudflareSync
         CloudflareHostname::whereNotIn('record_id', $recordIds)->delete();
         CloudflareZone::whereNotIn('id', $zoneIds)->delete();
         CloudflareHostname::refreshCompanies();
+
+        if ($tunnels !== null) {
+            $this->syncTunnelTickets();
+        }
 
         return [
             'at' => now()->toIso8601String(), 'zones' => count($zoneIds), 'hostnames' => count($recordIds), 'tunnels' => $tunnels === null ? CloudflareTunnel::count() : count($tunnels),
@@ -150,5 +158,50 @@ class CloudflareSync
         $paths = $matches->filter(fn (array $rule) => filled($rule['path'] ?? null) && strtolower($rule['hostname']) === strtolower($first['hostname']))->count();
 
         return $first['service'].($paths ? " (and {$paths} more by path)" : '');
+    }
+
+    /** Opens a ticket when a company's tunnel is down, and notes recovery when it comes back up so staff can resolve it. */
+    private function syncTunnelTickets(): void
+    {
+        $tunnels = CloudflareTunnel::whereNotNull('telco_id')->with(['telco', 'hostnames'])->get();
+
+        foreach ($tunnels as $tunnel) {
+            if (! $tunnel->telco?->is_active) {
+                continue;
+            }
+
+            $existing = Ticket::active()
+                ->where('telco_id', $tunnel->telco_id)
+                ->where('answers->cloudflare_tunnel_id', $tunnel->id)
+                ->first();
+
+            if ($tunnel->status === 'down' && ! $existing) {
+                $hostnames = $tunnel->hostnames->pluck('name')->sort()->values();
+                $lines = [
+                    "Cloudflared tunnel {$tunnel->name} is down (0 active connections).",
+                    $tunnel->active_at ? 'Last active: '.$tunnel->active_at->copy()->timezone(config('app.display_timezone', 'Asia/Manila'))->format('M j, Y g:i A') : null,
+                    $hostnames->isNotEmpty() ? 'Subdomains affected: '.$hostnames->take(10)->implode(', ').($hostnames->count() > 10 ? ' (+'.($hostnames->count() - 10).' more)' : '') : null,
+                    $tunnel->dashboardUrl() ? 'Cloudflare dashboard: '.$tunnel->dashboardUrl() : null,
+                ];
+
+                $this->tickets->create([
+                    'telco_id' => $tunnel->telco_id,
+                    'severity' => Severity::S2,
+                    'subject' => "Cloudflared tunnel down: {$tunnel->name}",
+                    'description' => collect($lines)->filter()->implode("\n"),
+                    'answers' => ['cloudflare_tunnel_id' => $tunnel->id],
+                ], TicketSource::Staff, null);
+            } elseif ($tunnel->isUp() && $existing && ! ($existing->answers['cloudflare_recovered_noted'] ?? false)) {
+                $connections = $tunnel->connectors.' '.Str::plural('connection', $tunnel->connectors);
+                $this->tickets->reply(
+                    $existing,
+                    null,
+                    "Cloudflared tunnel {$tunnel->name} is back up ({$connections}). Verify access and resolve this ticket.",
+                    true,
+                    TicketSource::Staff,
+                );
+                $existing->update(['answers' => [...($existing->answers ?? []), 'cloudflare_recovered_noted' => true]]);
+            }
+        }
     }
 }

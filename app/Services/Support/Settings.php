@@ -24,7 +24,7 @@ class Settings
         'support.billing.company_emails', 'support.billing.days_before', 'support.billing.payment_details', 'support.billing.email_receipts', 'support.billing.business_address', 'support.billing.business_tin', 'support.billing.receipt_title', 'support.billing.ways_to_pay',
         'support.business.days', 'support.business.start', 'support.business.end',
         'support.tickets.auto_assign', 'support.tickets.auto_close_days', 'support.tickets.reopen_days',
-        'support.pager.enabled', 'support.pager.partial', 'support.pager.escalate_minutes', 'support.pager.steps', 'services.semaphore.sender',
+        'support.pager.enabled', 'support.pager.partial', 'support.pager.librenms', 'support.pager.audience', 'support.pager.escalate_minutes', 'support.pager.give_up_hours', 'support.pager.steps', 'services.semaphore.sender', 'services.telegram.group_chat_id',
         'support.late.warn_percent', 'support.late.repeat_minutes', 'support.late.repeats',
         'support.passwords.min', 'support.passwords.temporary_days',
         'support.backup.at', 'support.backup.keep_days', 'services.cloudflare.account_id', 'support.briefing.at', 'support.audit.keep_days',

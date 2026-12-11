@@ -3,10 +3,12 @@
 namespace App\Services\Pager;
 
 use App\Enums\Severity;
+use App\Enums\TicketSource;
 use App\Enums\TicketStatus;
 use App\Models\PagerCall;
 use App\Models\Ticket;
 use App\Models\User;
+use App\Notifications\Channels\TelegramChannel;
 use App\Notifications\PageAlert;
 use App\Services\Support\OnCall;
 use Illuminate\Database\Eloquent\Builder;
@@ -18,14 +20,28 @@ use Illuminate\Support\Str;
 use RuntimeException;
 use Throwable;
 
-/** Reaches whoever is on call about an urgent ticket, one way after another in the order set in Settings, until someone acknowledges it. */
+/** Reaches whoever is on call (and optionally the ticket's assignee/team) about an urgent ticket, one way after another in the order set in Settings, until someone acknowledges it. */
 class Pager
 {
-    /** Nobody is coming by then, and the usual late alerts have gone out too. */
+    /** Default hours before giving up when nobody answers. */
     private const GIVE_UP_HOURS = 4;
 
     /** The ways the pager can reach someone, as people see them. */
     public const CHANNELS = ['web' => 'web notification', 'ntfy' => 'phone app (ntfy)', 'telegram' => 'Telegram message', 'sms' => 'text message', 'email' => 'email'];
+
+    /** Who gets paged first before escalating to supervisors. */
+    public const AUDIENCES = [
+        'on_call' => 'Whoever is on call',
+        'assignee_and_on_call' => 'Ticket assignee and whoever is on call',
+        'team_and_on_call' => 'Ticket team, assignee, and whoever is on call',
+    ];
+
+    /** How automated LibreNMS alerts trigger the pager. */
+    public const LIBRENMS_MODES = [
+        'all' => 'Same as other tickets',
+        's1_only' => 'Total outages (S1) only',
+        'off' => 'Never page phones',
+    ];
 
     /** The ways that make a sound on a phone. */
     private const WAKING = ['ntfy', 'telegram', 'sms'];
@@ -33,18 +49,34 @@ class Pager
     /** Every minute at first, then every 5: ntfy's free service allows 250 messages a day. */
     private const QUICK_RINGS = 5;
 
-    public function __construct(private Ntfy $ntfy, private OnCall $onCall) {}
+    public function __construct(private Ntfy $ntfy, private OnCall $onCall, private TelegramChannel $telegram) {}
 
     public static function enabled(): bool
     {
         return (bool) config('support.pager.enabled');
     }
 
+    public static function giveUpHours(): int
+    {
+        return max(1, (int) config('support.pager.give_up_hours', self::GIVE_UP_HOURS));
+    }
+
     public static function isWaiting(Ticket $ticket): bool
     {
-        return self::enabled()
-            && ($ticket->severity === Severity::S1 || ($ticket->severity === Severity::S2 && config('support.pager.partial')))
-            && $ticket->urgent_since?->gt(now()->subHours(self::GIVE_UP_HOURS))
+        if (! self::enabled()) {
+            return false;
+        }
+
+        if ($ticket->source === TicketSource::LibreNms) {
+            $mode = config('support.pager.librenms', 'all');
+
+            if ($mode === 'off' || ($mode === 's1_only' && $ticket->severity !== Severity::S1)) {
+                return false;
+            }
+        }
+
+        return ($ticket->severity === Severity::S1 || ($ticket->severity === Severity::S2 && config('support.pager.partial')))
+            && $ticket->urgent_since?->gt(now()->subHours(self::giveUpHours()))
             && ! $ticket->acknowledged_at
             && ! $ticket->merged_into_id
             && $ticket->status->isActive() && $ticket->status !== TicketStatus::WaitingTelco
@@ -59,7 +91,7 @@ class Pager
         }
 
         Ticket::query()
-            ->where(fn (Builder $q) => $q->active()->whereNull('acknowledged_at')->where('urgent_since', '>', now()->subHours(self::GIVE_UP_HOURS)))
+            ->where(fn (Builder $q) => $q->active()->whereNull('acknowledged_at')->where('urgent_since', '>', now()->subHours(self::giveUpHours())))
             ->orWhereHas('pagerCalls', fn (Builder $q) => $q->current())
             ->eachById(function (Ticket $ticket): void {
                 // One ticket's problem must not stop the rest from ringing.
@@ -85,12 +117,37 @@ class Pager
 
     private function ring(Ticket $ticket): void
     {
-        $onCall = $this->onCall->people();
-        $reached = $this->ringAll($ticket, $onCall);
+        $this->notifyTeamGroup($ticket);
+
+        $responders = $this->firstResponders($ticket);
+        $reached = $this->ringAll($ticket, $responders);
 
         if (! $reached || $ticket->urgent_since->lte(now()->subMinutes((int) config('support.pager.escalate_minutes')))) {
             $this->ringAll($ticket, $this->onCall->supervisors());
         }
+    }
+
+    /** @return Collection<int, User> */
+    private function firstResponders(Ticket $ticket): Collection
+    {
+        $people = $this->onCall->people();
+        $audience = config('support.pager.audience', 'on_call');
+
+        if (in_array($audience, ['assignee_and_on_call', 'team_and_on_call'], true)) {
+            $ticket->loadMissing('assignee');
+
+            if ($ticket->assignee?->isStaff() && $ticket->assignee->is_active) {
+                $people = $people->prepend($ticket->assignee);
+            }
+        }
+
+        if ($audience === 'team_and_on_call' && $ticket->team_id) {
+            $ticket->loadMissing('team.users');
+            $members = $ticket->team?->users->filter(fn (User $user): bool => $user->isStaff() && $user->is_active) ?? collect();
+            $people = $people->merge($members);
+        }
+
+        return $people->unique('id')->values();
     }
 
     /**
@@ -202,8 +259,17 @@ class Pager
             return;
         }
 
+        $ticket->loadMissing(['telco', 'assignee', 'asset', 'site']);
+        $location = collect([$ticket->asset?->traceName(), $ticket->site?->name])->filter()->implode(' · ');
+        $message = collect([
+            $ticket->telco->name,
+            $ticket->subject,
+            $location !== '' ? $location : null,
+            $ticket->assignee ? "Assigned: {$ticket->assignee->name}" : null,
+        ])->filter()->implode("\n");
+
         try {
-            $this->ntfy->ring($person->ntfy_topic, "{$ticket->number}: {$ticket->severity->getLabel()}", "{$ticket->telco->name}\n{$ticket->subject}", $this->buttons($ticket, $call));
+            $this->ntfy->ring($person->ntfy_topic, "{$ticket->number}: {$ticket->severity->getLabel()}", $message, $this->buttons($ticket, $call));
         } catch (PagerException $e) {
             $call->update(['error' => $e->getMessage(), 'next_at' => $e->refused ? now()->addMinutes(5) : now()->addSeconds(50)]);
 
@@ -226,14 +292,17 @@ class Pager
         }
 
         return [
-            ['action' => 'http', 'label' => 'I\'m on it', 'method' => 'POST', 'url' => url(URL::temporarySignedRoute('pager.answer', now()->addHours(self::GIVE_UP_HOURS), $call, absolute: false))],
+            ['action' => 'http', 'label' => 'I\'m on it', 'method' => 'POST', 'url' => url(URL::temporarySignedRoute('pager.answer', now()->addHours(self::giveUpHours()), $call, absolute: false))],
             ['action' => 'view', 'label' => 'Open ticket', 'url' => url("/admin/tickets/{$ticket->id}")],
         ];
     }
 
     private function stop(Ticket $ticket): void
     {
+        $hadCurrent = false;
+
         foreach ($ticket->pagerCalls()->current()->with('user')->get() as $call) {
+            $hadCurrent = true;
             $call->update(['stopped_at' => now()]);
 
             if ($call->rings && $call->user->ntfy_topic && $call->user_id !== $ticket->acknowledged_by_id) {
@@ -244,5 +313,44 @@ class Pager
                 }
             }
         }
+
+        if ($hadCurrent && $ticket->acknowledgedBy) {
+            $this->notifyTeamGroupAcknowledged($ticket);
+        }
+    }
+
+    /** Posts once per urgent incident to the ticket's team Telegram group (or the global NOC group). */
+    private function notifyTeamGroup(Ticket $ticket): void
+    {
+        $chatId = $this->teamGroupChatId($ticket);
+
+        if (! $chatId || ! $ticket->urgent_since || ! Cache::add("pager:group:{$ticket->id}:{$ticket->urgent_since->timestamp}", true, now()->addHours(self::giveUpHours()))) {
+            return;
+        }
+
+        rescue(fn () => $this->telegram->sendToChat($chatId, (new PageAlert($ticket, 'telegram'))->toTelegram($ticket)));
+    }
+
+    private function notifyTeamGroupAcknowledged(Ticket $ticket): void
+    {
+        $chatId = $this->teamGroupChatId($ticket);
+        $stamp = $ticket->urgent_since?->timestamp;
+
+        if (! $chatId || ! $stamp || ! Cache::has("pager:group:{$ticket->id}:{$stamp}") || ! Cache::add("pager:group:ack:{$ticket->id}:{$stamp}", true, now()->addHours(self::giveUpHours()))) {
+            return;
+        }
+
+        rescue(fn () => $this->telegram->sendToChat($chatId, "✅ {$ticket->acknowledgedBy->name} is on it: {$ticket->number} — {$ticket->subject}\n".url("/admin/tickets/{$ticket->id}")));
+    }
+
+    private function teamGroupChatId(Ticket $ticket): ?string
+    {
+        if (blank(config('services.telegram.bot_token'))) {
+            return null;
+        }
+
+        $ticket->loadMissing('team');
+
+        return $ticket->team?->telegram_chat_id ?: (config('services.telegram.group_chat_id') ?: null);
     }
 }

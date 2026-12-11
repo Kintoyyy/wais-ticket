@@ -148,7 +148,10 @@ class Tunnels extends Page implements HasTable
             ->paginated(false)
             ->emptyStateHeading('No tunnels yet')->emptyStateDescription('Set up Cloudflare and sync, and its tunnels appear here.')
             ->columns([
-                TextColumn::make('name')->label('Tunnel')->weight('medium')->searchable()->sortable(),
+                TextColumn::make('name')->label('Tunnel')->weight('medium')->searchable()->sortable()
+                    ->url(fn (CloudflareTunnel $record) => $record->dashboardUrl(), shouldOpenInNewTab: true)
+                    ->color(fn (CloudflareTunnel $record) => $record->dashboardUrl() ? 'primary' : null)
+                    ->icon(fn (CloudflareTunnel $record) => $record->dashboardUrl() ? 'heroicon-m-arrow-top-right-on-square' : null)->iconPosition('after'),
                 TextColumn::make('status')->badge()->formatStateUsing(fn (CloudflareTunnel $record) => $record->statusLabel())->color(fn (CloudflareTunnel $record) => $record->statusColor())
                     ->tooltip(fn (CloudflareTunnel $record) => $record->connectors ? "{$record->connectors} ".str('connection')->plural($record->connectors) : null),
                 TextColumn::make('hostnames_count')->label('Subdomains')->sortable(),

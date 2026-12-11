@@ -9,6 +9,7 @@ use App\Filament\Admin\Resources\TicketResource\Pages\ViewTicket;
 use App\Filament\Auth\StaffProfile;
 use App\Models\OnCallShift;
 use App\Models\PagerCall;
+use App\Models\Team;
 use App\Models\Telco;
 use App\Models\Ticket;
 use App\Models\User;
@@ -300,6 +301,74 @@ it('lets people set up and test their own phone', function () {
 it('checks its settings', function () {
     $this->actingAs(User::factory()->role(Role::Admin)->create());
 
-    livewire(PagerSettings::class)->fillForm(['services.ntfy.url' => 'http://127.0.0.1/x', 'support.pager.escalate_minutes' => 0])
-        ->call('save')->assertHasFormErrors(['services.ntfy.url', 'support.pager.escalate_minutes']);
+    livewire(PagerSettings::class)->fillForm(['services.ntfy.url' => 'http://127.0.0.1/x', 'support.pager.escalate_minutes' => 0, 'support.pager.give_up_hours' => 0])
+        ->call('save')->assertHasFormErrors(['services.ntfy.url', 'support.pager.escalate_minutes', 'support.pager.give_up_hours']);
+
+    livewire(PagerSettings::class)
+        ->fillForm(['support.pager.audience' => 'team_and_on_call', 'support.pager.librenms' => 's1_only', 'support.pager.give_up_hours' => 2])
+        ->call('save')->assertHasNoFormErrors();
+
+    expect(config('support.pager.audience'))->toBe('team_and_on_call')
+        ->and(config('support.pager.librenms'))->toBe('s1_only')
+        ->and((int) config('support.pager.give_up_hours'))->toBe(2);
+});
+
+it('can also reach the ticket assignee and team right away', function () {
+    $teammate = tap(User::factory()->role(Role::Agent)->create(), fn (User $u) => $u->forceFill(['ntfy_topic' => Ntfy::newTopic()])->save());
+    $team = Team::create(['name' => 'Network']);
+    $team->users()->attach($teammate);
+    config(['support.pager.audience' => 'team_and_on_call', 'support.pager.escalate_minutes' => 60]);
+
+    $ticket = ($this->file)();
+    $ticket->update(['team_id' => $team->id]);
+    $this->artisan('tickets:ring')->assertSuccessful();
+
+    expect($this->rang)->toContain($this->agent->ntfy_topic, $teammate->ntfy_topic)
+        ->and($this->rang)->not->toContain($this->boss->ntfy_topic);
+});
+
+it('filters automated LibreNMS alerts according to settings', function () {
+    config(['support.pager.partial' => true, 'support.pager.librenms' => 's1_only']);
+
+    $this->tickets->create(['telco_id' => $this->telco->id, 'subject' => 'Link down', 'description' => 'x', 'severity' => 's2'], TicketSource::LibreNms, null);
+    expect($this->rang)->toBe([]);
+
+    $this->tickets->create(['telco_id' => $this->telco->id, 'subject' => '5 devices down', 'description' => 'x', 'severity' => 's1'], TicketSource::LibreNms, null);
+    expect($this->rang)->toHaveCount(1);
+
+    config(['support.pager.librenms' => 'off']);
+    $this->travel(20)->minutes();
+    $this->tickets->create(['telco_id' => $this->telco->id, 'subject' => 'Another outage', 'description' => 'x', 'severity' => 's1'], TicketSource::LibreNms, null);
+    expect($this->rang)->toHaveCount(1);
+});
+
+it('posts once to the team Telegram group and announces who acknowledged it', function () {
+    $team = Team::create(['name' => 'NOC', 'telegram_chat_id' => '-100999888']);
+    config(['services.telegram.bot_token' => '123:abc']);
+
+    $telegramMessages = [];
+    $this->problem = function (Request $request) use (&$telegramMessages) {
+        if (str_contains($request->url(), 'api.telegram.org')) {
+            $telegramMessages[] = $request->data();
+
+            return Http::response(['ok' => true]);
+        }
+
+        return null;
+    };
+
+    $ticket = ($this->file)();
+    $ticket->update(['team_id' => $team->id]);
+    $this->artisan('tickets:ring')->assertSuccessful();
+    ($this->minutes)(2);
+
+    expect($telegramMessages)->toHaveCount(1)
+        ->and($telegramMessages[0]['chat_id'])->toBe('-100999888')
+        ->and($telegramMessages[0]['text'])->toContain($ticket->number, 'All down');
+
+    $this->tickets->acknowledge($ticket->fresh(), $this->boss);
+
+    expect($telegramMessages)->toHaveCount(2)
+        ->and($telegramMessages[1]['chat_id'])->toBe('-100999888')
+        ->and($telegramMessages[1]['text'])->toContain("{$this->boss->name} is on it", $ticket->number);
 });

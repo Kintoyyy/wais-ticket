@@ -580,6 +580,7 @@ class TicketService
             ->where('telco_id', $ticket->telco_id)
             ->where('source', TicketSource::LibreNms)
             ->whereKeyNot($ticket->id)
+            ->when($ticket->severity === Severity::S1, fn (Builder $q) => $q->where('severity', Severity::S1))
             ->where('urgent_since', '>=', now()->subMinutes(self::LIBRENMS_ALERT_COOLDOWN_MINUTES))
             ->exists();
     }

@@ -29,7 +29,10 @@ return [
     'pager' => [
         'enabled' => false,
         'partial' => true, // Ring for S2 as well as S1?
+        'librenms' => 'all', // all, s1_only, or off
+        'audience' => 'on_call', // on_call, assignee_and_on_call, or team_and_on_call
         'escalate_minutes' => 5, // Then the supervisors' phones ring too.
+        'give_up_hours' => 4, // Stop ringing after this many hours if nobody answers.
         // How each person is reached, in order. Each step waits this many minutes after the one before, unless someone is on it by then.
         'steps' => [
             ['channel' => 'web', 'wait' => 0],

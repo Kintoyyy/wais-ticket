@@ -2,6 +2,7 @@
 
 namespace App\Filament\Admin\Pages\Settings;
 
+use App\Filament\Admin\Resources\OnCallShiftResource;
 use App\Models\OnCallShift;
 use App\Models\User;
 use App\Services\Pager\Pager;
@@ -44,11 +45,21 @@ class PagerSettings extends SettingsPage
         $label = fn (?string $channel): string => ucfirst(Pager::CHANNELS[$channel] ?? 'choose how');
 
         return [
-            Section::make('Urgent tickets')->description('When a company has an outage, whoever is on call is reached one way after another until someone presses "I\'m on it".')->schema([
-                Toggle::make('support.pager.enabled')->label('Alert us about urgent tickets')->live(),
-                Toggle::make('support.pager.partial')->label('Also for partial outages (S2)')->visible($on)
-                    ->helperText('This includes a critical LibreNMS alert about one device.'),
+            Section::make('Urgent tickets')->description('When a company has an outage, your team is reached one way after another until someone presses "I\'m on it".')->columns(2)->schema([
+                Toggle::make('support.pager.enabled')->label('Alert us about urgent tickets')->live()->columnSpanFull(),
+                Toggle::make('support.pager.partial')->label('Also for partial outages (S2)')->visible($on)->columnSpanFull()
+                    ->helperText('Turn this off if you only want phones rung for total outages (S1).'),
+                Select::make('support.pager.librenms')->label('Automated LibreNMS alerts')->options(Pager::LIBRENMS_MODES)->required()->selectablePlaceholder(false)->visible($on)
+                    ->helperText('Choose "Total outages (S1) only" to stop single-device Link Down alerts from ringing phones.'),
+                Select::make('support.pager.audience')->label('Who to reach first')->options(Pager::AUDIENCES)->required()->selectablePlaceholder(false)->visible($on)
+                    ->helperText('Supervisors are still brought in if nobody acknowledges in time.'),
                 TextInput::make('support.pager.escalate_minutes')->label('Start on the supervisors too after')->integer()->minValue(1)->maxValue(60)->required()->suffix('minutes')->visible($on),
+                TextInput::make('support.pager.give_up_hours')->label('Stop trying after')->integer()->minValue(1)->maxValue(24)->required()->suffix('hours')->visible($on)
+                    ->helperText('Stops ringing automatically if nobody answers.'),
+            ]),
+            Section::make('Coverage right now')->visible($on)->columns(2)->schema([
+                TextEntry::make('on_call_now')->label('On call now')->state(fn (): string => self::onCallSummary()),
+                TextEntry::make('channel_readiness')->label('Channels ready')->state(fn (): string => self::channelSummary()),
             ]),
             Section::make('How we are reached, in order')->visible($on)
                 ->description('Drag the steps to change the order. Each step waits after the one before, and stops as soon as someone is on it. A step that can\'t reach a person, like a text to someone without a mobile number, is skipped.')
@@ -80,11 +91,39 @@ class PagerSettings extends SettingsPage
                     ->validationMessages(['regex' => 'Enter only the server\'s address, like https://ntfy.sh'])
                     ->helperText('The phone app uses ntfy. The free server allows 250 messages a day, and the company\'s name and the ticket\'s title pass through it. Change this only if you run your own.'),
             ]),
-            Section::make('Who can be reached')->description('Each person sets up their phone and mobile number on their profile page. Telegram chat IDs are under People.')->visible($on)->schema([
+            Section::make('Who can be reached')->description('Each person sets up their phone and mobile number on their profile page. Telegram chat IDs are under People, and team Telegram groups are under Teams.')->visible($on)->schema([
                 TextEntry::make('people')->hiddenLabel()->listWithLineBreaks()->bulleted()
                     ->state(fn () => self::people()->map(fn (User $user) => "{$user->name}: ".self::ways($user))->all()),
             ]),
         ];
+    }
+
+    private static function onCallSummary(): string
+    {
+        $scheduled = OnCallShift::now()->with('user')->get()->pluck('user')
+            ->filter(fn (?User $user): bool => $user?->isStaff() && $user->is_active)
+            ->unique('id')->pluck('name');
+
+        if ($scheduled->isNotEmpty()) {
+            return $scheduled->implode(', ');
+        }
+
+        $supervisors = app(OnCall::class)->supervisors()->pluck('name');
+
+        return $supervisors->isEmpty()
+            ? 'Nobody scheduled and no active supervisors'
+            : 'No shift scheduled — falls back to supervisors ('.$supervisors->implode(', ').')';
+    }
+
+    private static function channelSummary(): string
+    {
+        return collect([
+            'Web: ready',
+            'ntfy: '.(filled(config('services.ntfy.url')) ? 'ready' : 'not set up'),
+            'Telegram: '.(filled(config('services.telegram.bot_token')) ? (filled(config('services.telegram.group_chat_id')) ? 'ready (with team group)' : 'ready') : 'not set up'),
+            'SMS: '.(Semaphore::enabled() ? 'ready' : 'not set up'),
+            'Email: '.(EmailSettings::isReal(config('mail.default')) ? 'ready' : 'off'),
+        ])->implode(' · ');
     }
 
     /** Which ways in the order can reach this person. */
@@ -100,6 +139,8 @@ class PagerSettings extends SettingsPage
     protected function tests(): array
     {
         return [
+            Action::make('shifts')->label('On-call shifts')->color('gray')->url(fn () => OnCallShiftResource::getUrl())
+                ->visible(fn () => Pager::enabled()),
             Action::make('mine')->label('Set up my phone')->color('gray')->url(fn () => Filament::getProfileUrl())
                 ->visible(fn () => Pager::enabled()),
             Action::make('text')->label('Save and text me a test')->color('gray')->visible(fn () => Pager::enabled())

@@ -5,11 +5,13 @@ namespace App\Notifications;
 use App\Models\Ticket;
 use App\Notifications\Channels\SmsChannel;
 use App\Notifications\Channels\TelegramChannel;
+use App\Services\Mail\TicketEmail;
 use App\Services\Pager\Semaphore;
 use Filament\Actions\Action;
 use Filament\Notifications\Notification as PanelNotification;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
+use Symfony\Component\Mime\Email;
 
 /** One step of paging someone about an urgent ticket, by one channel. The pager sends these straight away, not queued. */
 class PageAlert extends Notification
@@ -36,7 +38,19 @@ class PageAlert extends Notification
 
     public function toTelegram(object $notifiable): string
     {
-        return implode("\n", ["🚨 Urgent: {$this->ticket->number} ({$this->ticket->severity->getLabel()})", $this->ticket->telco->name, $this->ticket->subject, $this->url()]);
+        $this->ticket->loadMissing(['telco', 'assignee', 'asset', 'site']);
+        $location = collect([$this->ticket->asset?->traceName(), $this->ticket->site?->name])->filter()->implode(' · ');
+        $excerpt = str((string) $this->ticket->description)->squish()->limit(180)->value();
+
+        return collect([
+            "🚨 Urgent: {$this->ticket->number} ({$this->ticket->severity->getLabel()})",
+            $this->ticket->telco->name,
+            $this->ticket->subject,
+            $location !== '' ? "Device/Site: {$location}" : null,
+            'Assigned: '.($this->ticket->assignee?->name ?? 'Unassigned'),
+            $excerpt !== '' ? $excerpt : null,
+            $this->url(),
+        ])->filter()->implode("\n");
     }
 
     public function toSms(object $notifiable): string
@@ -51,11 +65,23 @@ class PageAlert extends Notification
 
     public function toMail(object $notifiable): MailMessage
     {
-        return (new MailMessage)->subject("Urgent: {$this->ticket->number} {$this->ticket->subject}")->view(['mail.notice', 'mail.notice-text'], [
-            'heading' => "Urgent: {$this->ticket->number}",
-            'body' => "{$this->ticket->telco->name}\n{$this->ticket->subject}\n{$this->ticket->severity->getLabel()}\n\nPress \"I'm on it\" on the ticket so the alerts stop.",
-            'url' => $this->url(), 'button' => 'Open ticket', 'footer' => null,
-        ]);
+        return (new MailMessage)
+            ->subject(TicketEmail::subject($this->ticket))
+            ->view(['mail.notice', 'mail.notice-text'], [
+                'badge' => 'Urgent · Needs acknowledgement',
+                'tone' => 'danger',
+                'heading' => $this->ticket->subject,
+                'body' => 'Press "I\'m on it" on the ticket so the alerts stop.',
+                'preview' => "Urgent · {$this->ticket->telco->name} · {$this->ticket->severity->getLabel()}",
+                'meta' => TicketEmail::meta($this->ticket),
+                'details' => TicketEmail::description($this->ticket),
+                'latest' => TicketEmail::latestUpdate($this->ticket),
+                'url' => $this->url(),
+                'button' => 'Open ticket',
+                'footer' => null,
+                'end' => TicketEmail::staffFooter(),
+            ])
+            ->withSymfonyMessage(fn (Email $email) => TicketEmail::addHeaders($email, TicketEmail::thread($this->ticket->id)));
     }
 
     private function url(): string

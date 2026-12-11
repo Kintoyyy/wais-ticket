@@ -1,6 +1,8 @@
 <?php
 
 use App\Enums\Role;
+use App\Enums\Severity;
+use App\Enums\TicketStatus;
 use App\Filament\Admin\Pages\Tunnels;
 use App\Filament\Admin\Resources\TelcoResource\Pages\ViewTelco;
 use App\Filament\Admin\Resources\TelcoResource\RelationManagers\DomainsRelationManager;
@@ -8,6 +10,7 @@ use App\Models\CloudflareHostname;
 use App\Models\CloudflareTunnel;
 use App\Models\CloudflareZone;
 use App\Models\Telco;
+use App\Models\Ticket;
 use App\Models\User;
 use App\Services\Cloudflare\CloudflareSync;
 use Filament\Facades\Filament;
@@ -123,4 +126,72 @@ it('lets only admins link tunnels, and only our team see a company\'s subdomains
     expect(DomainsRelationManager::canViewForRecord($this->bits, ViewTelco::class))->toBeTrue();
 
     $this->actingAs(User::factory()->forTelco($this->bits, Role::TelcoManager)->create())->get(Tunnels::getUrl())->assertForbidden();
+});
+
+it('links tunnels directly to Cloudflare and shows Cloudflared status on the company overview', function () {
+    ($this->fake)();
+    app(CloudflareSync::class)->run();
+    $tunnel = CloudflareTunnel::sole();
+    $tunnel->update(['telco_id' => $this->bits->id]);
+    CloudflareHostname::refreshCompanies();
+
+    $expectedUrl = 'https://one.dash.cloudflare.com/acc1/networks/tunnels/cfd_tunnel/'.TUNNEL.'/edit';
+    expect($tunnel->dashboardUrl())->toBe($expectedUrl);
+
+    $this->actingAs($this->admin);
+    livewire(DomainsRelationManager::class, ['ownerRecord' => $this->bits, 'pageClass' => ViewTelco::class])
+        ->assertSee('Open in Cloudflare')
+        ->assertSeeHtml($expectedUrl);
+
+    livewire(ViewTelco::class, ['record' => $this->bits->id])
+        ->assertSee('Cloudflared')
+        ->assertSee('Up')
+        ->assertSeeHtml($expectedUrl);
+});
+
+it('opens a ticket when a linked cloudflared tunnel goes down and keeps it open until resolved', function () {
+    $tunnelStatus = 'down';
+    $connections = [];
+    Http::fake(function (Request $request) use (&$tunnelStatus, &$connections) {
+        $path = parse_url($request->url(), PHP_URL_PATH);
+        $page = fn (array $items) => Http::response(['success' => true, 'result' => $items, 'result_info' => ['page' => 1, 'total_pages' => 1]]);
+
+        return match (true) {
+            str_ends_with($path, '/accounts') => $page([['id' => 'acc1', 'name' => 'WAIS']]),
+            str_ends_with($path, '/zones') => $page([['id' => 'z1', 'name' => 'bitsfiber.ph', 'status' => 'active']]),
+            str_ends_with($path, '/zones/z1/dns_records') => $page($this->records),
+            str_ends_with($path, '/cfd_tunnel') => $page([['id' => TUNNEL, 'name' => 'bits-core', 'status' => $tunnelStatus, 'connections' => $connections, 'remote_config' => true, 'conns_active_at' => now()->toIso8601String()]]),
+            str_contains($path, '/configurations') => Http::response(['success' => true, 'result' => ['config' => ['ingress' => []]]]),
+            default => Http::response([], 404),
+        };
+    });
+
+    // First sync creates the tunnel record; link it to the company.
+    app(CloudflareSync::class)->run();
+    expect(Ticket::count())->toBe(0);
+
+    CloudflareTunnel::sole()->update(['telco_id' => $this->bits->id]);
+    app(CloudflareSync::class)->run();
+    app(CloudflareSync::class)->run();
+
+    $ticket = Ticket::sole();
+    expect($ticket->telco_id)->toBe($this->bits->id)
+        ->and($ticket->severity)->toBe(Severity::S2)
+        ->and($ticket->subject)->toBe('Cloudflared tunnel down: bits-core')
+        ->and($ticket->description)->toContain('0 active connections', 'pve.bitsfiber.ph', 'one.dash.cloudflare.com/acc1/networks/tunnels/cfd_tunnel/'.TUNNEL.'/edit')
+        ->and($ticket->status)->toBe(TicketStatus::New);
+
+    // Company overview reflects the down tunnel.
+    $this->actingAs($this->admin);
+    livewire(ViewTelco::class, ['record' => $this->bits->id])->assertSee('Cloudflared')->assertSee('Down');
+
+    // Tunnel recovers: adds one internal note, leaves ticket open so staff must resolve it.
+    $tunnelStatus = 'healthy';
+    $connections = [[], []];
+    app(CloudflareSync::class)->run();
+    app(CloudflareSync::class)->run();
+
+    expect($ticket->fresh()->status->isActive())->toBeTrue()
+        ->and($ticket->messages()->where('is_internal', true)->count())->toBe(1)
+        ->and($ticket->messages()->sole()->body)->toContain('back up (2 connections)');
 });
