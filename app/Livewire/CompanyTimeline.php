@@ -110,7 +110,10 @@ class CompanyTimeline extends Component
         $alerts = MonitorAlert::query()
             ->where('telco_id', $telco->id)
             ->where('raised_at', '<=', $end)
-            ->where(fn (Builder $q) => $q->whereNull('cleared_at')->orWhere('cleared_at', '>=', $start))
+            ->where(fn (Builder $q) => $q
+                ->where(fn (Builder $open) => $open->whereNull('cleared_at')->whereNull('dismissed_at'))
+                ->orWhere('cleared_at', '>=', $start)
+                ->orWhere('dismissed_at', '>=', $start))
             ->with(['asset', 'ticket', 'connection'])
             ->orderByDesc('raised_at')
             ->limit(self::MAX_ALERTS)
@@ -124,9 +127,14 @@ class CompanyTimeline extends Component
             $ticketUrl = $alert->ticket_id ? TicketResource::getUrl('view', ['record' => $alert->ticket_id]) : null;
             $librenmsUrl = $alert->librenmsUrl('alerts');
             $isCritical = $alert->severity === 'critical';
-            $duration = $alert->cleared_at
-                ? 'Lasted '.$this->duration($alert->raised_at, $alert->cleared_at)
-                : 'Still open · '.$this->duration($alert->raised_at, $now);
+            $stoppedAt = $alert->cleared_at && $alert->dismissed_at
+                ? ($alert->cleared_at->lt($alert->dismissed_at) ? $alert->cleared_at : $alert->dismissed_at)
+                : ($alert->cleared_at ?? $alert->dismissed_at);
+            $duration = match (true) {
+                $alert->cleared_at !== null => 'Lasted '.$this->duration($alert->raised_at, $alert->cleared_at),
+                $alert->dismissed_at !== null => 'Dismissed after '.$this->duration($alert->raised_at, $alert->dismissed_at),
+                default => 'Still open · '.$this->duration($alert->raised_at, $now),
+            };
 
             $items[] = [
                 'id' => "alert-{$alert->id}",
@@ -134,12 +142,12 @@ class CompanyTimeline extends Component
                 'lane' => 'alerts',
                 'severity' => $isCritical ? 'critical' : 'warning',
                 'startMs' => $alert->raised_at->getTimestampMs(),
-                'endMs' => $alert->cleared_at?->getTimestampMs(),
-                'ongoing' => $alert->cleared_at === null,
+                'endMs' => $stoppedAt?->getTimestampMs(),
+                'ongoing' => $stoppedAt === null,
                 'title' => $alert->rule_name ?: 'LibreNMS alert',
                 'device' => $deviceName,
                 'detail' => $alert->fault,
-                'meta' => trim(ucfirst((string) $alert->severity)." · {$duration}".($alert->dismissed_at ? ' · Dismissed' : '')),
+                'meta' => trim(ucfirst((string) $alert->severity)." · {$duration}"),
                 'ticketNumber' => $alert->ticket?->number,
                 'ticketUrl' => $ticketUrl,
                 'url' => $ticketUrl ?? $deviceUrl,

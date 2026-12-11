@@ -297,6 +297,36 @@ it('throttles duplicate LibreNMS notifications and skips re-paging on quick flap
     expect($first->fresh()->acknowledged_at)->not->toBeNull();
 });
 
+it('collapses duplicate Device Down rules for the same device in ticket messages', function () {
+    $this->nms->device(1);
+    ($this->sync)();
+    $asset = Asset::where('librenms_device_id', 1)->firstOrFail();
+
+    app(AlertTicketService::class)->process($this->conn, [
+        101 => ['id' => '101', 'device_id' => '1', 'rule_id' => '1', 'state' => '1', 'severity' => 'critical'],
+        102 => ['id' => '102', 'device_id' => '1', 'rule_id' => '3', 'state' => '1', 'severity' => 'critical'],
+    ], [
+        1 => ['name' => 'Device Down! Due to no ICMP response.', 'severity' => 'critical'],
+        3 => ['name' => 'Device Down (SNMP unreachable)', 'severity' => 'critical'],
+    ]);
+
+    $this->travel(6)->minutes();
+
+    app(AlertTicketService::class)->process($this->conn, [
+        101 => ['id' => '101', 'device_id' => '1', 'rule_id' => '1', 'state' => '1', 'severity' => 'critical'],
+        102 => ['id' => '102', 'device_id' => '1', 'rule_id' => '3', 'state' => '1', 'severity' => 'critical'],
+    ], [
+        1 => ['name' => 'Device Down! Due to no ICMP response.', 'severity' => 'critical'],
+        3 => ['name' => 'Device Down (SNMP unreachable)', 'severity' => 'critical'],
+    ]);
+
+    $ticket = Ticket::sole();
+    expect($ticket->alerts()->where('asset_id', $asset->id)->count())->toBe(2)
+        ->and($ticket->description)->toContain('Device Down! Due to no ICMP response.')
+        ->and($ticket->description)->not->toContain('SNMP unreachable')
+        ->and($ticket->messages()->count())->toBe(0);
+});
+
 it('never mistakes a failed check for a recovery, and warns staff once', function (int $status) {
     $admin = User::factory()->role(Role::Admin)->create();
     $this->nms->device(1)->raise(1);

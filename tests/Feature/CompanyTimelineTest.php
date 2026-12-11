@@ -181,3 +181,30 @@ it('shows possibly related tickets and down alerts around the same time', functi
         ->assertSee($nearby->number)
         ->assertSee('edge-switch');
 });
+
+it('stops dismissed alert bars at dismissed_at instead of showing still open', function () {
+    $this->actingAs($this->agent);
+
+    $raised = now()->startOfSecond()->subHours(5);
+    $dismissed = now()->startOfSecond()->subHours(4);
+
+    MonitorAlert::create([
+        'telco_id' => $this->telco->id,
+        'librenms_connection_id' => $this->connection->id,
+        'asset_id' => $this->router->id,
+        'external_id' => 55,
+        'device_id' => 55,
+        'rule_id' => 1,
+        'rule_name' => 'Link Down',
+        'severity' => 'critical',
+        'raised_at' => $raised,
+        'last_seen_at' => now(),
+        'dismissed_at' => $dismissed,
+    ]);
+
+    $event = collect(livewire(CompanyTimeline::class, ['record' => $this->telco])->viewData('events'))->sole();
+
+    expect($event['ongoing'])->toBeFalse()
+        ->and($event['endMs'])->toBe($dismissed->getTimestampMs())
+        ->and($event['meta'])->toContain('Dismissed after');
+});

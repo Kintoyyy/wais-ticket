@@ -248,7 +248,17 @@ class AlertTicketService
             return;
         }
 
-        $this->post($ticket, "LibreNMS: new alert\n".$this->describe(collect([$alert])));
+        // Skip posting a duplicate message when another "Device Down" rule (e.g. ICMP + SNMP) is already open for this device.
+        $duplicateDown = $this->isDeviceDown($alert) && $ticket->alerts()
+            ->whereKeyNot($alert->id)
+            ->where('device_id', $alert->device_id)
+            ->whereNotNull('open_key')
+            ->get()
+            ->contains(fn (MonitorAlert $other) => $this->isDeviceDown($other));
+
+        if (! $duplicateDown) {
+            $this->post($ticket, "LibreNMS: new alert\n".$this->describe(collect([$alert])));
+        }
 
         if (! $ticket->status->isActive()) {
             $this->tickets->changeStatus($ticket, TicketStatus::Open, null);
@@ -311,9 +321,27 @@ class AlertTicketService
     /** @param  Collection<int, MonitorAlert>  $alerts */
     private function describe(Collection $alerts): string
     {
-        $more = $alerts->count() - self::MOST_LISTED;
+        $seenDown = [];
+        $collapsed = $alerts->filter(function (MonitorAlert $a) use (&$seenDown): bool {
+            if (! $this->isDeviceDown($a)) {
+                return true;
+            }
 
-        return $alerts->take(self::MOST_LISTED)->map(fn (MonitorAlert $a) => '• '.($a->asset?->traceName() ?? "Device {$a->device_id}").": {$a->rule_name}".($a->fault ? " ({$a->fault})" : ''))->implode("\n").($more > 0 ? "\n…and {$more} more" : '');
+            if (isset($seenDown[$a->device_id])) {
+                return false;
+            }
+
+            return $seenDown[$a->device_id] = true;
+        })->values();
+
+        $more = $collapsed->count() - self::MOST_LISTED;
+
+        return $collapsed->take(self::MOST_LISTED)->map(fn (MonitorAlert $a) => '• '.($a->asset?->traceName() ?? "Device {$a->device_id}").": {$a->rule_name}".($a->fault ? " ({$a->fault})" : ''))->implode("\n").($more > 0 ? "\n…and {$more} more" : '');
+    }
+
+    private function isDeviceDown(MonitorAlert $alert): bool
+    {
+        return stripos((string) $alert->rule_name, 'device down') !== false;
     }
 
     private function issueTypeFor(?Asset $asset, bool $mass): ?IssueType
