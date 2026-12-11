@@ -3,6 +3,7 @@
 use App\Enums\CloseReason;
 use App\Enums\TicketStatus;
 use App\Filament\Admin\Resources\TelcoResource\Pages\ViewTelco;
+use App\Filament\Admin\Resources\TelcoResource\RelationManagers\TicketsRelationManager;
 use App\Filament\Admin\Resources\TicketResource\Pages\ViewTicket;
 use App\Livewire\CompanyTimeline;
 use App\Livewire\TicketTimeline;
@@ -98,9 +99,9 @@ it('switches ranges and pans backwards in time', function () {
         ->call('resetWindow')->assertSet('shift', 0);
 });
 
-it('mounts on the company view page and blocks non-staff users', function () {
+it('mounts on the company tickets tab and blocks non-staff users', function () {
     $this->actingAs($this->agent);
-    livewire(ViewTelco::class, ['record' => $this->telco->getRouteKey()])
+    livewire(TicketsRelationManager::class, ['ownerRecord' => $this->telco, 'pageClass' => ViewTelco::class])
         ->assertSee('Activity timeline');
 
     $customer = User::factory()->forTelco($this->telco)->create();

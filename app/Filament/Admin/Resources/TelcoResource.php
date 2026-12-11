@@ -7,7 +7,6 @@ use App\Enums\Severity;
 use App\Filament\Admin\Resources\TelcoResource\Pages;
 use App\Filament\Admin\Resources\TelcoResource\RelationManagers as RM;
 use App\Livewire\AiHelp;
-use App\Livewire\CompanyTimeline;
 use App\Livewire\ProxmoxOverview;
 use App\Models\AiNote;
 use App\Models\Telco;
@@ -155,10 +154,6 @@ class TelcoResource extends Resource
                     View::make('filament.upstreams')->columnSpanFull(),
                 ]),
             ])->columnSpan(['lg' => 1]),
-            Section::make('Activity timeline')->icon('heroicon-o-chart-bar-square')->collapsible()->persistCollapsed()->id('timeline')
-                ->description('LibreNMS alerts, recoveries, tickets, outages and planned work over time.')
-                ->columnSpanFull()
-                ->schema([Livewire::make(CompanyTimeline::class)->key('timeline')]),
         ]);
     }
 
