@@ -275,7 +275,12 @@ deploy() {
     # The last point to turn back to if the new version goes wrong.
     if [[ -n $(docker compose ps --status running -q scheduler) ]]; then
         say 'Backing up'
-        docker compose exec -T -u www-data scheduler php artisan backup:run --label='before update'
+        # The running copy is still the old version, which may not know --label yet.
+        if docker compose exec -T -u www-data scheduler php artisan backup:run --help 2> /dev/null | grep -qE '^[[:space:]]+--label(\[|[ =])'; then
+            docker compose exec -T -u www-data scheduler php artisan backup:run --label='before update'
+        else
+            docker compose exec -T -u www-data scheduler php artisan backup:run
+        fi
     fi
 
     say 'Updating the database'
