@@ -164,7 +164,7 @@ class Assistant
             'first_report' => $this->clean($ticket->description),
             'answers' => $ticket->answers ? $this->clean(json_encode($ticket->answers, JSON_UNESCAPED_UNICODE)) : null,
             'older_messages_left_out' => $left ?: null,
-            'messages' => $messages->map(fn (TicketMessage $m) => [
+            'messages' => $messages->reject(fn (TicketMessage $m) => $m->isUnsent())->map(fn (TicketMessage $m) => [
                 'from' => match (true) {
                     $m->is_internal => 'our team, private note',
                     $m->user === null => TicketSource::tryFrom($m->channel)?->getLabel() ?? 'system',

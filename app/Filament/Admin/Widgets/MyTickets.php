@@ -20,7 +20,7 @@ class MyTickets extends TableWidget
     {
         // The last thing said to or by the company, leaving out our own notes.
         $lastSender = TicketMessage::select('users.telco_id')->join('users', 'users.id', '=', 'ticket_messages.user_id')
-            ->whereColumn('ticket_messages.ticket_id', 'tickets.id')->where('ticket_messages.is_internal', false)->orderByDesc('ticket_messages.id')->limit(1);
+            ->whereColumn('ticket_messages.ticket_id', 'tickets.id')->where('ticket_messages.is_internal', false)->whereNull('ticket_messages.unsent_at')->orderByDesc('ticket_messages.id')->limit(1);
 
         return $table
             ->heading('Assigned to me')

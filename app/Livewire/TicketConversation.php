@@ -27,7 +27,9 @@ use Filament\Schemas\Contracts\HasSchemas;
 use Filament\Schemas\Schema;
 use Illuminate\Contracts\View\View;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\HtmlString;
 use Illuminate\Support\Str;
 use Livewire\Attributes\Locked;
 use Livewire\Attributes\On;
@@ -47,6 +49,8 @@ class TicketConversation extends Component implements HasActions, HasSchemas
 
     public ?array $data = [];
 
+    public ?int $replyToId = null;
+
     /** What the screen shows now, so it is only redrawn when that changes. */
     #[Locked]
     public string $drawn = '';
@@ -65,7 +69,13 @@ class TicketConversation extends Component implements HasActions, HasSchemas
             Attachments::field()->hiddenLabel()->imagePreviewHeight('120')->helperText(null)->extraFieldWrapperAttributes(['class' => 'wt-attach']),
             Textarea::make('body')->hiddenLabel()->placeholder('Write a reply')->rows(1)->autosize()->maxLength(20000)
                 ->requiredWithout('attachments')->validationMessages(['required_without' => 'Write a message first.'])
-                ->extraInputAttributes(['x-on:paste' => 'paste($event)', 'x-on:keydown.enter' => 'enter($event)']),
+                ->extraInputAttributes([
+                    'x-on:paste' => 'paste($event)',
+                    'x-on:keydown.enter' => 'enter($event)',
+                    'x-on:keydown' => 'mentionKey($event)',
+                    'x-on:input' => 'mentionCheck($event)',
+                    'x-on:click' => 'mentionCheck($event)',
+                ]),
         ]);
     }
 
@@ -80,8 +90,10 @@ class TicketConversation extends Component implements HasActions, HasSchemas
             $ticket, $user, $data['body'] ?? 'Sent a file.', $internal,
             $user->isStaff() ? TicketSource::Staff : TicketSource::Portal,
             Attachments::from($data),
+            replyToId: $this->replyToId,
         );
 
+        $this->replyToId = null;
         $this->form->fill();
 
         if ($message->ticket_id !== $ticket->id) {
@@ -93,6 +105,48 @@ class TicketConversation extends Component implements HasActions, HasSchemas
 
         $this->dispatch('message-sent');
         $this->dispatch('ticket-updated');
+    }
+
+    public function startReply(int $messageId): void
+    {
+        $ticket = $this->ticket();
+        Gate::authorize('reply', $ticket);
+
+        $target = $ticket->messages()->whereNull('unsent_at')->find($messageId);
+
+        if (! $target) {
+            return;
+        }
+
+        $this->replyToId = $target->id;
+        $this->dispatch('focus-reply');
+    }
+
+    public function cancelReply(): void
+    {
+        $this->replyToId = null;
+    }
+
+    public function unsendAction(): Action
+    {
+        return Action::make('unsend')
+            ->requiresConfirmation()
+            ->modalHeading('Unsend message?')
+            ->modalDescription('This removes the message and any attached files for everyone in this conversation.')
+            ->modalSubmitActionLabel('Unsend')
+            ->color('danger')
+            ->action(function (array $arguments): void {
+                $ticket = $this->ticket();
+                $message = $ticket->messages()->findOrFail((int) ($arguments['message'] ?? 0));
+
+                app(TicketService::class)->unsend($message, auth()->user());
+
+                if ($this->replyToId === $message->id) {
+                    $this->replyToId = null;
+                }
+
+                $this->dispatch('ticket-updated');
+            });
     }
 
     public function improveAction(): Action
@@ -130,7 +184,7 @@ class TicketConversation extends Component implements HasActions, HasSchemas
         $user = auth()->user();
         $already = $ticket->reads->where('user_id', $user->id)->pluck('message_id');
         // Nobody needs telling that they read their own words.
-        $new = $ticket->messages->where('user_id', '!=', $user->id)->whereNotIn('id', $already);
+        $new = $ticket->messages->reject->isUnsent()->where('user_id', '!=', $user->id)->whereNotIn('id', $already);
         $isFirst = $this->reporterId($ticket) !== $user->id && ! $already->contains(0);
 
         TicketRead::insertOrIgnore($new->pluck('id')->when($isFirst, fn ($ids) => $ids->push(0))
@@ -153,15 +207,18 @@ class TicketConversation extends Component implements HasActions, HasSchemas
 
     public function render(): View
     {
-        $ticket = $this->thread()->loadMissing(['issueType', 'mergedInto', 'attachments', 'messages.attachments', 'events.user']);
+        $ticket = $this->thread()->loadMissing(['issueType', 'mergedInto', 'attachments', 'messages.attachments', 'messages.replyTo.user', 'events.user']);
         $this->drawn = $this->version($ticket);
         $receipts = $this->receipts($ticket);
+        $mentionUsers = $this->mentionedUsers($ticket);
 
         return view('livewire.ticket-conversation', [
             'ticket' => $ticket,
-            'timeline' => $this->timeline($ticket, $receipts),
+            'timeline' => $this->timeline($ticket, $receipts, $mentionUsers),
             'receipt' => $receipts[0] ?? null,
             'people' => $this->people($ticket),
+            'mentionables' => $this->mentionables($ticket),
+            'replyTo' => $this->replyTarget($ticket),
             'answers' => IssueQuestions::answered($ticket->issueType, $ticket->answers),
             'files' => $ticket->attachments->whereNull('ticket_message_id'),
             'reportedBy' => $ticket->requester?->name ?? $ticket->contact_name ?? $ticket->createdBy?->name ?? 'LibreNMS',
@@ -192,8 +249,12 @@ class TicketConversation extends Component implements HasActions, HasSchemas
     /** Changes to the ticket, then who has seen it and who is around. */
     private function version(Ticket $ticket): string
     {
-        return implode(',', [$ticket->messages->max('id'), $ticket->events->max('id'), $ticket->updated_at?->timestamp])
-            .'|'.md5(json_encode([$this->receipts($ticket), $this->people($ticket)]));
+        return implode(',', [
+            $ticket->messages->max('id'),
+            $ticket->messages->max('updated_at')?->timestamp,
+            $ticket->events->max('id'),
+            $ticket->updated_at?->timestamp,
+        ]).'|'.md5(json_encode([$this->receipts($ticket), $this->people($ticket)]));
     }
 
     private function reporterId(Ticket $ticket): ?int
@@ -214,7 +275,7 @@ class TicketConversation extends Component implements HasActions, HasSchemas
      */
     private function receipts(Ticket $ticket): array
     {
-        $ours = $ticket->messages->filter(fn (TicketMessage $m) => $this->isOurs($m->user))->keyBy('id');
+        $ours = $ticket->messages->reject->isUnsent()->filter(fn (TicketMessage $m) => $this->isOurs($m->user))->keyBy('id');
         $ids = $ours->keys()->when($this->isOurs($ticket->requester ?? $ticket->createdBy), fn ($ids) => $ids->prepend(0))->values();
 
         if ($ids->isEmpty()) {
@@ -262,10 +323,61 @@ class TicketConversation extends Component implements HasActions, HasSchemas
             ])->values()->all();
     }
 
-    /** Adds day headings, and shows who is speaking only when that changes. @param array<int, string> $receipts @return list<array<string, mixed>> */
-    private function timeline(Ticket $ticket, array $receipts): array
+    /**
+     * People the current user can @mention in the composer.
+     *
+     * @return list<array{id: int, name: string, avatar: ?string, group: string}>
+     */
+    private function mentionables(Ticket $ticket): array
     {
-        $items = $ticket->messages->map($this->message(...))->toBase()
+        return app(TicketService::class)->mentionableUsers($ticket, auth()->user())
+            ->reject(fn (User $user) => $user->id === auth()->id())
+            ->map(fn (User $user) => [
+                'id' => $user->id,
+                'name' => $user->name,
+                'avatar' => $user->avatarUrl(),
+                'group' => $user->isStaff() ? 'Staff' : 'Company',
+            ])->values()->all();
+    }
+
+    /** @return ?array{id: int, name: string, preview: string, internal: bool, unsent: bool} */
+    private function replyTarget(Ticket $ticket): ?array
+    {
+        if ($this->replyToId === null) {
+            return null;
+        }
+
+        $target = $ticket->messages->firstWhere('id', $this->replyToId);
+
+        if (! $target || $target->isUnsent()) {
+            $this->replyToId = null;
+
+            return null;
+        }
+
+        return $this->quote($target);
+    }
+
+    /** @return Collection<int, User> */
+    private function mentionedUsers(Ticket $ticket): Collection
+    {
+        $ids = $ticket->messages->pluck('mentions')->filter()->flatten()->unique()->values();
+
+        return $ids->isNotEmpty()
+            ? User::withTrashed()->whereIn('id', $ids)->get()->keyBy('id')
+            : collect();
+    }
+
+    /**
+     * Adds day headings, and shows who is speaking only when that changes.
+     *
+     * @param  array<int, string>  $receipts
+     * @param  Collection<int, User>  $mentionUsers
+     * @return list<array<string, mixed>>
+     */
+    private function timeline(Ticket $ticket, array $receipts, Collection $mentionUsers): array
+    {
+        $items = $ticket->messages->map(fn (TicketMessage $message) => $this->message($ticket, $message, $mentionUsers))->toBase()
             ->concat($ticket->events->where('type', '!=', 'created')->map(fn (TicketEvent $e) => ['key' => "e{$e->id}", 'at' => $e->created_at, 'event' => $this->describe($e)])->toBase())
             ->sortBy('at');
         $rows = [];
@@ -289,19 +401,92 @@ class TicketConversation extends Component implements HasActions, HasSchemas
         return $rows;
     }
 
-    /** @return array<string, mixed> */
-    private function message(TicketMessage $message): array
+    /**
+     * @param  Collection<int, User>  $mentionUsers
+     * @return array<string, mixed>
+     */
+    private function message(Ticket $ticket, TicketMessage $message, Collection $mentionUsers): array
     {
         $author = $message->user;
+        $unsent = $message->isUnsent();
+        $canAct = ! $unsent && $ticket->merged_into_id === null;
 
         return [
             'id' => $message->id, 'key' => "m{$message->id}", 'at' => $message->created_at,
             'ours' => $this->isOurs($author),
+            'mine' => $author !== null && $author->id === auth()->id(),
             'avatar' => $author?->avatarUrl(),
             'name' => $author?->name ?? TicketSource::tryFrom($message->channel)?->getLabel() ?? 'System',
-            'body' => $message->body, 'internal' => $message->is_internal, 'files' => $message->attachments,
-            'recovered' => $author === null && $message->channel === TicketSource::LibreNms->value && str_starts_with($message->body, 'LibreNMS: recovered'),
+            'body' => $message->body,
+            'bodyHtml' => $unsent ? null : $this->formatBody($message->body, $message->mentions ?? [], $mentionUsers),
+            'internal' => $message->is_internal,
+            'files' => $unsent ? collect() : $message->attachments,
+            'unsent' => $unsent,
+            'canReply' => $canAct,
+            'canUnsend' => $canAct && $message->user_id === auth()->id(),
+            'replyTo' => ! $unsent && $message->replyTo ? $this->quote($message->replyTo) : null,
+            'recovered' => ! $unsent && $author === null && $message->channel === TicketSource::LibreNms->value && str_starts_with($message->body, 'LibreNMS: recovered'),
         ];
+    }
+
+    /** @return array{id: int, name: string, preview: string, internal: bool, unsent: bool} */
+    private function quote(TicketMessage $target): array
+    {
+        $unsent = $target->isUnsent();
+
+        return [
+            'id' => $target->id,
+            'name' => $target->user?->name ?? TicketSource::tryFrom($target->channel)?->getLabel() ?? 'System',
+            'unsent' => $unsent,
+            'internal' => (bool) $target->is_internal,
+            'preview' => $unsent
+                ? 'Message unsent'
+                : (filled($target->body) ? str($target->body)->squish()->limit(120)->value() : 'Attachment'),
+        ];
+    }
+
+    /**
+     * Escapes the message body and wraps resolved @mentions in highlight spans.
+     *
+     * @param  list<int>  $mentionIds
+     * @param  Collection<int, User>  $mentionUsers
+     */
+    private function formatBody(string $body, array $mentionIds, Collection $mentionUsers): HtmlString
+    {
+        $escaped = e($body);
+
+        if ($mentionIds === []) {
+            return new HtmlString($escaped);
+        }
+
+        $users = collect($mentionIds)
+            ->map(fn ($id) => $mentionUsers->get($id))
+            ->filter()
+            ->sortByDesc(fn (User $u) => mb_strlen($u->name))
+            ->values();
+
+        if ($users->isEmpty()) {
+            return new HtmlString($escaped);
+        }
+
+        $lookup = [];
+        $patterns = [];
+
+        foreach ($users as $user) {
+            $escapedName = e($user->name);
+            $lookup[mb_strtolower($escapedName)] = $user->id === auth()->id();
+            $patterns[] = preg_quote($escapedName, '/');
+        }
+
+        $regex = '/(^|[\s(\[{\'".,;!?])@('.implode('|', $patterns).')(?=$|[\s)\]}\'".,;:!?])/iu';
+        $formatted = preg_replace_callback($regex, function (array $matches) use ($lookup): string {
+            $isMe = $lookup[mb_strtolower($matches[2])] ?? false;
+            $class = $isMe ? 'wt-mention wt-mention-me' : 'wt-mention';
+
+            return $matches[1].'<span class="'.$class.'">@'.$matches[2].'</span>';
+        }, $escaped);
+
+        return new HtmlString($formatted ?? $escaped);
     }
 
     /** Reading the ticket clears the alerts about it. */

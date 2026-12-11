@@ -20,6 +20,8 @@ class TicketMessage extends Model
     {
         return [
             'is_internal' => 'boolean',
+            'mentions' => 'array',
+            'unsent_at' => 'datetime',
         ];
     }
 
@@ -33,6 +35,7 @@ class TicketMessage extends Model
         });
 
         static::created(fn (TicketMessage $message) => TicketChanged::dispatch($message->ticket_id, (bool) $message->is_internal));
+        static::updated(fn (TicketMessage $message) => TicketChanged::dispatch($message->ticket_id, (bool) $message->is_internal));
     }
 
     public function ticket(): BelongsTo
@@ -45,8 +48,18 @@ class TicketMessage extends Model
         return $this->belongsTo(User::class)->withTrashed();
     }
 
+    public function replyTo(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'reply_to_id');
+    }
+
     public function attachments(): HasMany
     {
         return $this->hasMany(Attachment::class);
+    }
+
+    public function isUnsent(): bool
+    {
+        return $this->unsent_at !== null;
     }
 }

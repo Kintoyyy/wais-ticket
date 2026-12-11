@@ -133,7 +133,7 @@ class TicketService
      * @param  array<string, string>  $files  stored path => original name
      * @param  list<string>  $alreadyEmailed  addresses that have it already
      */
-    public function reply(Ticket $ticket, ?User $actor, string $body, bool $internal, TicketSource $channel, array $files = [], array $alreadyEmailed = []): TicketMessage
+    public function reply(Ticket $ticket, ?User $actor, string $body, bool $internal, TicketSource $channel, array $files = [], array $alreadyEmailed = [], ?int $replyToId = null): TicketMessage
     {
         $this->authorizeView($ticket, $actor);
 
@@ -143,15 +143,19 @@ class TicketService
 
         $fromTelco = $actor?->isTelcoUser() ?? false;
         $internal = $internal && ! $fromTelco;
+        $replyTo = $this->resolveReplyTarget($ticket, $replyToId, $fromTelco, $internal);
+        $mentioned = $this->resolveMentions($ticket, $actor, $body, $internal);
 
-        return DB::transaction(function () use ($ticket, $actor, $body, $internal, $channel, $files, $fromTelco, $alreadyEmailed): TicketMessage {
+        return DB::transaction(function () use ($ticket, $actor, $body, $internal, $channel, $files, $fromTelco, $alreadyEmailed, $replyTo, $mentioned): TicketMessage {
             if ($fromTelco && $ticket->status === TicketStatus::Closed && $ticket->closed_at?->lt(now()->subDays(config('support.tickets.reopen_days')))) {
                 return $this->followUp($ticket, $actor, $body, $channel, $files);
             }
 
             $message = $ticket->messages()->create([
                 'user_id' => $actor?->id,
+                'reply_to_id' => $replyTo?->id,
                 'body' => $body,
+                'mentions' => $mentioned->isNotEmpty() ? $mentioned->pluck('id')->values()->all() : null,
                 'is_internal' => $internal,
                 'channel' => $channel->value,
             ]);
@@ -159,12 +163,22 @@ class TicketService
             $ticket->update(['last_activity_at' => now()]);
             $this->markSeen($ticket, $actor);
 
+            $mentionedStaff = $mentioned->filter(fn (User $u) => $u->isStaff() && $u->id !== $actor?->id);
+            $mentionedTelco = $internal
+                ? collect()
+                : $mentioned->filter(fn (User $u) => $u->isTelcoUser() && $u->telco_id === $ticket->telco_id && $u->id !== $actor?->id);
+
             if ($fromTelco) {
                 if (! $ticket->status->isActive() || $ticket->status === TicketStatus::WaitingTelco) {
                     $this->changeStatus($ticket, TicketStatus::Open, $actor);
                 }
 
-                $this->notify($this->followers($ticket), $ticket, 'replied', $actor);
+                $this->notify($mentionedStaff, $ticket, 'mentioned', $actor);
+                $this->notify($this->followers($ticket)->reject(fn (User $u) => $mentionedStaff->contains('id', $u->id)), $ticket, 'replied', $actor);
+
+                if ($mentionedTelco->isNotEmpty()) {
+                    Notification::send($mentionedTelco, new CompanyTicketUpdate($ticket, 'mentioned', $message));
+                }
             } elseif ($actor && ! $internal) {
                 if (! $ticket->first_responded_at) {
                     $ticket->update(['first_responded_at' => now()]);
@@ -174,11 +188,99 @@ class TicketService
                     $this->changeStatus($ticket, TicketStatus::Open, $actor);
                 }
 
-                $this->emailCompany($ticket, 'replied', $actor, $message, $alreadyEmailed);
+                $this->notify($mentionedStaff, $ticket, 'mentioned', $actor);
+                $this->emailCompany($ticket, 'replied', $actor, $message, $alreadyEmailed, $mentionedTelco);
+            } elseif ($actor && $internal) {
+                $this->notify($mentionedStaff, $ticket, 'mentioned', $actor);
             }
 
             return $message;
         });
+    }
+
+    /** Removes the body and files of a message for everyone in the conversation. */
+    public function unsend(TicketMessage $message, User $actor): void
+    {
+        $ticket = $message->ticket;
+
+        if (! $ticket) {
+            throw new AuthorizationException;
+        }
+
+        $this->authorizeView($ticket, $actor);
+
+        if ($ticket->merged_into_id) {
+            throw ValidationException::withMessages(['message' => 'This ticket was merged into another one.']);
+        }
+
+        if ($message->user_id === null || $message->user_id !== $actor->id) {
+            throw new AuthorizationException('You can only unsend your own messages.');
+        }
+
+        if ($message->isUnsent()) {
+            return;
+        }
+
+        DB::transaction(function () use ($message): void {
+            $message->attachments()->get()->each->delete();
+            $message->update([
+                'body' => '',
+                'mentions' => null,
+                'unsent_at' => now(),
+            ]);
+        });
+    }
+
+    /**
+     * Active people the actor may @mention on this ticket.
+     *
+     * @return Collection<int, User>
+     */
+    public function mentionableUsers(Ticket $ticket, ?User $actor, bool $includeTelco = true): Collection
+    {
+        if ($actor === null || $actor->isStaff()) {
+            $staff = User::query()
+                ->whereNull('telco_id')
+                ->where('is_active', true)
+                ->orderBy('name')
+                ->get();
+
+            $telco = $includeTelco
+                ? User::query()
+                    ->where('telco_id', $ticket->telco_id)
+                    ->where('is_active', true)
+                    ->orderBy('name')
+                    ->get()
+                : collect();
+
+            return $staff->concat($telco)->unique('id')->values();
+        }
+
+        $colleagues = User::query()
+            ->where('telco_id', $ticket->telco_id)
+            ->where('is_active', true)
+            ->orderBy('name')
+            ->get();
+
+        $staffIds = TicketMessage::withoutGlobalScopes()
+            ->where('ticket_id', $ticket->id)
+            ->where('is_internal', false)
+            ->whereNotNull('user_id')
+            ->pluck('user_id')
+            ->push($ticket->assignee_id)
+            ->filter()
+            ->unique();
+
+        $staff = $staffIds->isNotEmpty()
+            ? User::query()
+                ->whereIn('id', $staffIds)
+                ->whereNull('telco_id')
+                ->where('is_active', true)
+                ->orderBy('name')
+                ->get()
+            : collect();
+
+        return $colleagues->concat($staff)->unique('id')->values();
     }
 
     public function changeStatus(Ticket $ticket, TicketStatus $status, ?User $actor, ?CloseReason $reason = null, ?string $resolution = null): void
@@ -553,8 +655,43 @@ class TicketService
         return $people->isEmpty() ? $this->onCall->supervisors() : $people;
     }
 
+    private function resolveReplyTarget(Ticket $ticket, ?int $replyToId, bool $fromTelco, bool $internal): ?TicketMessage
+    {
+        if ($replyToId === null) {
+            return null;
+        }
+
+        $target = TicketMessage::withoutGlobalScopes()
+            ->where('ticket_id', $ticket->id)
+            ->find($replyToId);
+
+        if (! $target || $target->isUnsent()) {
+            throw ValidationException::withMessages(['reply_to_id' => 'That message is no longer available to reply to.']);
+        }
+
+        if ($target->is_internal && ($fromTelco || ! $internal)) {
+            throw ValidationException::withMessages(['reply_to_id' => 'Internal notes can only be replied to with another internal note.']);
+        }
+
+        return $target;
+    }
+
+    /** @return Collection<int, User> */
+    private function resolveMentions(Ticket $ticket, ?User $actor, string $body, bool $internal): Collection
+    {
+        if (! str_contains($body, '@')) {
+            return collect();
+        }
+
+        return $this->mentionableUsers($ticket, $actor, ! $internal)
+            ->sortByDesc(fn (User $u) => mb_strlen($u->name))
+            ->filter(fn (User $u) => preg_match('/(?:^|[\s(\[{\'".,;!?])@'.preg_quote($u->name, '/').'(?=$|[\s)\]}\'".,;:!?])/iu', $body) === 1)
+            ->unique('id')
+            ->values();
+    }
+
     /** Whoever reported it and anyone from the company who joined in, or its managers when nobody did. */
-    private function emailCompany(Ticket $ticket, string $what, User $actor, ?TicketMessage $message = null, array $except = []): void
+    private function emailCompany(Ticket $ticket, string $what, User $actor, ?TicketMessage $message = null, array $except = [], ?Collection $mentioned = null): void
     {
         $company = fn () => User::where('telco_id', $ticket->telco_id)->where('is_active', true);
         $people = $company()->where(fn (Builder $q) => $q
@@ -566,7 +703,18 @@ class TicketService
             $people = $company()->where('role', Role::TelcoManager)->get();
         }
 
-        Notification::send($people->reject(fn (User $user) => $user->is($actor) || in_array(strtolower($user->email), $except, true)), new CompanyTicketUpdate($ticket, $what, $message));
+        $filter = fn (User $user): bool => $user->is($actor) || in_array(strtolower($user->email), $except, true);
+        $mentionedUsers = ($mentioned ?? collect())->reject($filter)->unique('id');
+
+        if ($mentionedUsers->isNotEmpty()) {
+            Notification::send($mentionedUsers, new CompanyTicketUpdate($ticket, 'mentioned', $message));
+        }
+
+        $others = $people->reject(fn (User $user) => $filter($user) || $mentionedUsers->contains('id', $user->id));
+
+        if ($others->isNotEmpty()) {
+            Notification::send($others, new CompanyTicketUpdate($ticket, $what, $message));
+        }
     }
 
     /** Avoids starting a second parallel pager loop when this company's LibreNMS incident is already being paged. */

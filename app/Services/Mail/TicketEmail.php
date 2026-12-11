@@ -84,7 +84,7 @@ class TicketEmail
      */
     public static function latestUpdate(Ticket $ticket): ?array
     {
-        $message = $ticket->messages()->with('user')->latest('id')->first();
+        $message = $ticket->messages()->whereNull('unsent_at')->with('user')->latest('id')->first();
 
         if (! $message || blank($message->body)) {
             return null;

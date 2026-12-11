@@ -40,8 +40,8 @@ class TicketAlert extends Notification implements ShouldQueue
         return array_keys(array_filter([
             'database' => true,
             TelegramChannel::class => config('services.telegram.bot_token') && $notifiable->telegram_chat_id,
-            // Replies come too often to email each one.
-            'mail' => $this->what !== 'replied' && ! $automatedNoise && config('support.ticket_emails') && $notifiable instanceof User
+            // Replies and mentions come too often to email each one.
+            'mail' => ! in_array($this->what, ['replied', 'mentioned'], true) && ! $automatedNoise && config('support.ticket_emails') && $notifiable instanceof User
                 && $notifiable->wantsEmail($this->what === 'assigned' ? 'assigned' : 'new_ticket'),
         ]));
     }
@@ -116,6 +116,7 @@ class TicketAlert extends Notification implements ShouldQueue
         return match ($this->what) {
             'assigned' => 'Assigned to you',
             'replied' => 'New reply',
+            'mentioned' => 'Mentioned you',
             default => 'New ticket',
         };
     }

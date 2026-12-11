@@ -29,8 +29,11 @@ class CompanyTicketUpdate extends Notification implements ShouldQueue
 
     public function via(object $notifiable): array
     {
-        // Checked again here, because a queued message may since have been made internal or the person moved.
-        $allowed = $notifiable->is_active && $notifiable->telco_id === $this->ticket->telco_id && ! $this->message?->is_internal;
+        // Checked again here, because a queued message may since have been made internal, unsent, or the person moved.
+        $allowed = $notifiable->is_active
+            && $notifiable->telco_id === $this->ticket->telco_id
+            && ! $this->message?->is_internal
+            && ! $this->message?->isUnsent();
 
         return match (true) {
             ! $allowed => [],
@@ -53,12 +56,13 @@ class CompanyTicketUpdate extends Notification implements ShouldQueue
             'opened' => "We opened a ticket for you: {$this->ticket->number}",
             'resolved' => "Marked as fixed: {$this->ticket->number}",
             'closed' => "Closed: {$this->ticket->number}",
+            'mentioned' => ($this->message?->user?->name ?? config('app.name'))." mentioned you on {$this->ticket->number}",
             default => 'New reply from '.($this->message?->user?->name ?? config('app.name')),
         };
 
         return PanelNotification::make()
             ->title(e($title))
-            ->body(e($this->what === 'replied' && $this->message ? str($this->message->body)->squish()->limit(140) : $this->ticket->subject))
+            ->body(e(in_array($this->what, ['replied', 'mentioned'], true) && $this->message ? str($this->message->body)->squish()->limit(140) : $this->ticket->subject))
             ->color('info')
             ->actions([Action::make('view')->label('Open ticket')->url(url("/portal/tickets/{$this->ticket->id}"))->markAsRead()])
             ->getDatabaseMessage();
@@ -73,6 +77,7 @@ class CompanyTicketUpdate extends Notification implements ShouldQueue
             'opened' => "We opened ticket {$this->ticket->number} for you",
             'resolved' => "{$this->ticket->number} is marked as fixed",
             'closed' => "{$this->ticket->number} is closed",
+            'mentioned' => "You were mentioned on {$this->ticket->number}",
             default => "New reply on {$this->ticket->number}",
         };
         $again = InboundMail::isOn() ? 'reply to this email' : 'open the ticket and reply there';
@@ -89,7 +94,7 @@ class CompanyTicketUpdate extends Notification implements ShouldQueue
         $author = $this->message?->user;
 
         // Sent from the support address, under the name of whoever wrote it.
-        if ($this->what === 'replied' && $author?->isStaff() && filled($support = config('support.email'))) {
+        if (in_array($this->what, ['replied', 'mentioned'], true) && $author?->isStaff() && filled($support = config('support.email'))) {
             $mail->from($support, mb_substr(str_replace(['"', '<', '>'], '', "{$author->name} from ".(config('mail.from.name') ?: config('app.name'))), 0, 78));
         }
 
