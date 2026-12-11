@@ -31,7 +31,44 @@ class ResendInbox
 
     public static function isOn(): bool
     {
-        return filled(config('services.resend.inbox')) && filled(config('mail.mailers.resend.password'));
+        return filled(config('services.resend.inbox')) && self::hasKey();
+    }
+
+    public static function hasKey(): bool
+    {
+        return filled(config('mail.mailers.resend.password'));
+    }
+
+    /**
+     * Outbound emails recorded by Resend, newest first.
+     *
+     * @return array{data: list<array<string, mixed>>, has_more: bool}
+     */
+    public function sentEmails(?string $after = null, ?string $before = null, int $limit = 50, bool $fresh = false): array
+    {
+        $query = array_filter(['limit' => max(1, min(100, $limit)), 'after' => $after, 'before' => $before]);
+        $key = 'resend.sent.'.md5(json_encode([substr((string) config('mail.mailers.resend.password'), -8), $query]));
+
+        if ($fresh) {
+            Cache::forget($key);
+        }
+
+        return Cache::remember($key, self::REMEMBER_SECONDS, function () use ($query): array {
+            $body = $this->check($this->get('/emails', $query));
+
+            return [
+                'data' => array_values($body['data'] ?? []),
+                'has_more' => (bool) ($body['has_more'] ?? false),
+            ];
+        });
+    }
+
+    /** Full details (including HTML/text body) of a single sent email from Resend. @return array<string, mixed> */
+    public function sentEmail(string $id): array
+    {
+        $key = 'resend.sent.one.'.md5(substr((string) config('mail.mailers.resend.password'), -8).':'.$id);
+
+        return Cache::remember($key, 60, fn () => $this->check($this->get('/emails/'.urlencode($id))));
     }
 
     /** "Ana Cruz <ana@example.com>" becomes ["Ana Cruz", "ana@example.com"]. @return array{string, string} */

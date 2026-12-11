@@ -149,7 +149,7 @@ it('links tunnels directly to Cloudflare and shows Cloudflared status on the com
         ->assertSeeHtml($expectedUrl);
 });
 
-it('opens a ticket when a linked cloudflared tunnel goes down and keeps it open until resolved', function () {
+it('opens a ticket when a linked cloudflared tunnel goes down and resolves it when it recovers', function () {
     $tunnelStatus = 'down';
     $connections = [];
     Http::fake(function (Request $request) use (&$tunnelStatus, &$connections) {
@@ -185,13 +185,13 @@ it('opens a ticket when a linked cloudflared tunnel goes down and keeps it open 
     $this->actingAs($this->admin);
     livewire(ViewTelco::class, ['record' => $this->bits->id])->assertSee('Cloudflared')->assertSee('Down');
 
-    // Tunnel recovers: adds one internal note, leaves ticket open so staff must resolve it.
+    // Tunnel recovers: adds an internal note and resolves the ticket automatically.
     $tunnelStatus = 'healthy';
     $connections = [[], []];
     app(CloudflareSync::class)->run();
     app(CloudflareSync::class)->run();
 
-    expect($ticket->fresh()->status->isActive())->toBeTrue()
+    expect($ticket->fresh()->status)->toBe(TicketStatus::Resolved)
         ->and($ticket->messages()->where('is_internal', true)->count())->toBe(1)
-        ->and($ticket->messages()->sole()->body)->toContain('back up (2 connections)');
+        ->and($ticket->messages()->sole()->body)->toContain('back up (2 connections)', 'resolved automatically');
 });

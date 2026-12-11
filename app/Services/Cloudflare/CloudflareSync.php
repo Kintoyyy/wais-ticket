@@ -2,8 +2,10 @@
 
 namespace App\Services\Cloudflare;
 
+use App\Enums\CloseReason;
 use App\Enums\Severity;
 use App\Enums\TicketSource;
+use App\Enums\TicketStatus;
 use App\Models\CloudflareHostname;
 use App\Models\CloudflareTunnel;
 use App\Models\CloudflareZone;
@@ -186,21 +188,22 @@ class CloudflareSync
 
                 $this->tickets->create([
                     'telco_id' => $tunnel->telco_id,
+                    'contact_name' => 'Cloudflare',
                     'severity' => Severity::S2,
                     'subject' => "Cloudflared tunnel down: {$tunnel->name}",
                     'description' => collect($lines)->filter()->implode("\n"),
                     'answers' => ['cloudflare_tunnel_id' => $tunnel->id],
                 ], TicketSource::Staff, null);
-            } elseif ($tunnel->isUp() && $existing && ! ($existing->answers['cloudflare_recovered_noted'] ?? false)) {
+            } elseif ($tunnel->isUp() && $existing) {
                 $connections = $tunnel->connectors.' '.Str::plural('connection', $tunnel->connectors);
                 $this->tickets->reply(
                     $existing,
                     null,
-                    "Cloudflared tunnel {$tunnel->name} is back up ({$connections}). Verify access and resolve this ticket.",
+                    "Cloudflared tunnel {$tunnel->name} is back up ({$connections}). Ticket resolved automatically.",
                     true,
                     TicketSource::Staff,
                 );
-                $existing->update(['answers' => [...($existing->answers ?? []), 'cloudflare_recovered_noted' => true]]);
+                $this->tickets->changeStatus($existing, TicketStatus::Resolved, null, CloseReason::Recovered);
             }
         }
     }

@@ -88,19 +88,28 @@ class EditTelco extends EditRecord
             ->modalHeading('LibreNMS')
             ->modalDescription('Use a token from a LibreNMS user who can view every device but change nothing.')
             ->modalSubmitActionLabel('Save and test')
-            ->fillForm(fn () => $this->telco()->librenmsConnection?->only(
-                ['base_url', 'allow_http', 'is_enabled', 'hold_minutes', 'recovery_minutes', 'mass_outage_devices'])
-                ?? ['is_enabled' => true, 'allow_http' => false, 'hold_minutes' => 5, 'recovery_minutes' => 10, 'mass_outage_devices' => 10])
+            ->fillForm(function (): array {
+                $connection = $this->telco()->librenmsConnection;
+
+                return [
+                    'base_url' => $connection?->base_url,
+                    'allow_http' => $connection?->allow_http ?? false,
+                    'is_enabled' => $connection?->is_enabled ?? true,
+                    'hold_minutes' => $connection?->hold_minutes ?? 5,
+                    'recovery_minutes' => $connection?->recovery_minutes ?? 10,
+                    'mass_outage_devices' => $connection?->mass_outage_devices ?? 10,
+                ];
+            })
             ->schema([
                 TextInput::make('base_url')->label('LibreNMS address')->placeholder('https://nms.example.com')->required()->url()->maxLength(255),
                 TextInput::make('api_token')->label('API token')->password()->autocomplete('new-password')
                     ->required(fn () => ! $this->telco()->librenmsConnection)
                     ->helperText(fn () => $this->telco()->librenmsConnection ? 'Leave blank to keep the saved token.' : null),
-                Toggle::make('is_enabled')->label('Check this server for alerts'),
-                Toggle::make('allow_http')->label('Allow plain HTTP')->helperText('Only for servers reached over a VPN: the token is sent unencrypted.'),
-                TextInput::make('hold_minutes')->label('Minutes before a critical alert opens a ticket')->integer()->minValue(0)->maxValue(120)->required(),
-                TextInput::make('recovery_minutes')->label('Minutes back up before a ticket resolves itself')->integer()->minValue(1)->maxValue(1440)->required(),
-                TextInput::make('mass_outage_devices')->label('Devices down together that count as one outage')->integer()->minValue(2)->maxValue(1000)->required(),
+                Toggle::make('is_enabled')->label('Check this server for alerts')->default(true),
+                Toggle::make('allow_http')->label('Allow plain HTTP')->default(false)->helperText('Only for servers reached over a VPN: the token is sent unencrypted.'),
+                TextInput::make('hold_minutes')->label('Minutes before a critical alert opens a ticket')->integer()->minValue(0)->maxValue(120)->default(5)->required(),
+                TextInput::make('recovery_minutes')->label('Minutes back up before a ticket resolves itself')->integer()->minValue(1)->maxValue(1440)->default(10)->required(),
+                TextInput::make('mass_outage_devices')->label('Devices down together that count as one outage')->integer()->minValue(2)->maxValue(1000)->default(10)->required(),
             ])
             ->action(fn (array $data, Action $action) => $this->saveLibreNms($data, $action));
     }

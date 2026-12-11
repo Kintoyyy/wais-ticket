@@ -3,6 +3,7 @@
 namespace App\Providers\Filament;
 
 use App\Filament\Auth\AddContacts;
+use App\Filament\Auth\CompleteContact;
 use App\Filament\Auth\Profile;
 use App\Filament\Auth\RequestPasswordReset;
 use App\Filament\Auth\SetPassword;
@@ -44,10 +45,11 @@ class PortalPanelProvider extends PanelProvider
             ->login()
             ->passwordReset(RequestPasswordReset::class)
             ->emailVerification()
-            ->livewireComponents([SetPassword::class, AddContacts::class])
+            ->livewireComponents([SetPassword::class, AddContacts::class, CompleteContact::class])
             ->authenticatedRoutes(function (): void {
                 Route::get('/set-password', SetPassword::class)->name('auth.set-password');
                 Route::get('/add-contacts', AddContacts::class)->name('auth.add-contacts');
+                Route::get('/my-contact', CompleteContact::class)->name('auth.my-contact');
             })
             ->profile(Profile::class, isSimple: false)
             ->multiFactorAuthentication([AppAuthentication::make()->recoverable()])

@@ -16,6 +16,14 @@ class LibrenmsConnection extends Model
 
     protected $hidden = ['api_token'];
 
+    protected $attributes = [
+        'is_enabled' => true,
+        'allow_http' => false,
+        'hold_minutes' => 5,
+        'recovery_minutes' => 10,
+        'mass_outage_devices' => 10,
+    ];
+
     protected function casts(): array
     {
         return [
