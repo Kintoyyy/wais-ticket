@@ -4,13 +4,17 @@ namespace App\Notifications;
 
 use App\Models\Ticket;
 use App\Models\TicketMessage;
+use App\Models\TicketRead;
+use App\Models\User;
 use App\Services\Mail\InboundMail;
+use App\Services\Mail\TicketEmail;
 use Filament\Actions\Action;
 use Filament\Notifications\Notification as PanelNotification;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
+use Illuminate\Support\Collection;
 use Symfony\Component\Mime\Email;
 
 /** Keeps a company's staff up to date on their ticket, in the portal and by email. Replying to the email adds to the ticket. */
@@ -25,6 +29,11 @@ class CompanyTicketUpdate extends Notification implements ShouldQueue
     public function __construct(public Ticket $ticket, public string $what, public ?TicketMessage $message = null)
     {
         $this->afterCommit();
+
+        // Give back-to-back chat replies a short window to combine, and skip emailing if they already read it in the portal.
+        if (in_array($this->what, ['replied', 'mentioned'], true)) {
+            $this->delay(['mail' => now()->addMinutes(TicketEmail::COMPANY_REPLY_BATCH_MINUTES)]);
+        }
     }
 
     public function via(object $notifiable): array
@@ -42,6 +51,19 @@ class CompanyTicketUpdate extends Notification implements ShouldQueue
             config('support.email_companies') => ['mail', 'database'],
             default => ['database'],
         };
+    }
+
+    public function shouldSend(object $notifiable, string $channel): bool
+    {
+        if ($channel !== 'mail' || ! $notifiable instanceof User || ! in_array($this->what, ['replied', 'mentioned'], true)) {
+            return true;
+        }
+
+        if ($this->message && $this->unreadReplyBurst($notifiable)->isEmpty()) {
+            return false;
+        }
+
+        return TicketEmail::claimCompanyReplyCooldown($this->ticket->id, $notifiable->id);
     }
 
     /** Kept apart from slower work, so people hear straight away. @return array<string, string> */
@@ -86,7 +108,7 @@ class CompanyTicketUpdate extends Notification implements ShouldQueue
             'opened' => "{$this->ticket->subject}\n\nWe'll let you know how it goes.",
             'resolved' => "If it still isn't working, {$again}. That opens it again.",
             'closed' => "{$this->ticket->subject}\nReason: {$this->ticket->close_reason?->getLabel()}\n\nIf you still need help, {$again}. That opens it again.",
-            default => "{$this->message?->body}\n\n".($this->message?->user?->isStaff() ? $this->message->user->signature() : '— '.($this->message?->user?->name ?? config('app.name'))),
+            default => $this->formatReplyBody($notifiable),
         };
         $host = str(config('support.email'))->after('@')->value() ?: 'localhost';
 
@@ -116,5 +138,88 @@ class CompanyTicketUpdate extends Notification implements ShouldQueue
                 $email->getHeaders()->addTextHeader('Auto-Submitted', 'auto-generated');
                 $email->getHeaders()->addTextHeader('X-Auto-Response-Suppress', 'All');
             });
+    }
+
+    /**
+     * Unread public replies sent since this message (up to 10), stopping if the recipient replied in between.
+     *
+     * @return Collection<int, TicketMessage>
+     */
+    private function unreadReplyBurst(User $notifiable): Collection
+    {
+        if (! $this->message) {
+            return collect();
+        }
+
+        $recent = TicketMessage::withoutGlobalScopes()
+            ->with('user')
+            ->where('ticket_id', $this->ticket->id)
+            ->where('id', '>=', $this->message->id)
+            ->where('is_internal', false)
+            ->whereNull('unsent_at')
+            ->orderBy('id')
+            ->limit(10)
+            ->get();
+
+        $burst = collect();
+
+        foreach ($recent as $item) {
+            if ($item->user_id === $notifiable->id) {
+                break;
+            }
+
+            $burst->push($item);
+        }
+
+        if ($burst->isEmpty()) {
+            return $burst;
+        }
+
+        $readIds = TicketRead::query()
+            ->where('ticket_id', $this->ticket->id)
+            ->where('user_id', $notifiable->id)
+            ->whereIn('message_id', $burst->pluck('id'))
+            ->pluck('message_id')
+            ->all();
+
+        return $burst->reject(fn (TicketMessage $m) => in_array($m->id, $readIds, true))->values();
+    }
+
+    private function formatReplyBody(object $notifiable): string
+    {
+        $messages = $notifiable instanceof User && $this->message
+            ? $this->unreadReplyBurst($notifiable)
+            : collect([$this->message])->filter();
+
+        if ($messages->isEmpty() && $this->message) {
+            $messages = collect([$this->message]);
+        }
+
+        if ($messages->count() <= 1) {
+            $only = $messages->first();
+
+            return "{$only?->body}\n\n".$this->sign($only?->user);
+        }
+
+        $sameAuthor = $messages->pluck('user_id')->unique()->count() === 1;
+
+        if ($sameAuthor) {
+            $combined = $messages->pluck('body')->filter()->implode("\n\n");
+
+            return "{$combined}\n\n".$this->sign($messages->last()->user);
+        }
+
+        return $messages->map(function (TicketMessage $item): string {
+            $who = $item->user?->name ?? config('app.name');
+
+            return "{$who}:\n{$item->body}";
+        })->implode("\n\n");
+    }
+
+    private function sign(?User $user): string
+    {
+        return $user?->isStaff()
+            ? $user->signature()
+            : '— '.($user?->name ?? config('app.name'));
     }
 }

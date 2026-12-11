@@ -111,3 +111,75 @@ it('allows only admins and prompts to set up Resend when the key is missing', fu
     $this->actingAs($this->admin);
     livewire(EmailAudit::class)->assertSee('Add your Resend API key');
 });
+
+it('groups ticket emails into chronological threads and loads messages on demand', function () {
+    Http::fake([
+        'api.resend.com/emails?*' => Http::response([
+            'object' => 'list',
+            'has_more' => false,
+            'data' => [
+                [
+                    'id' => 'em_25_new',
+                    'to' => ['ana@pipol.test'],
+                    'from' => 'Kent Rato <support@wais.test>',
+                    'subject' => '[WT-000025] Sky modem on smart olt alternative',
+                    'last_event' => 'delivered',
+                    'created_at' => now()->subMinutes(5)->toIso8601String(),
+                ],
+                [
+                    'id' => 'em_25_old',
+                    'to' => ['ana@pipol.test'],
+                    'from' => 'Kent Rato <support@wais.test>',
+                    'subject' => '[WT-000025] Sky modem on smart olt alternative',
+                    'last_event' => 'bounced',
+                    'created_at' => now()->subMinutes(20)->toIso8601String(),
+                ],
+                [
+                    'id' => 'em_other',
+                    'to' => ['kent@wais.test'],
+                    'from' => 'Wais Consulting <support@wais.test>',
+                    'subject' => 'Morning briefing',
+                    'last_event' => 'delivered',
+                    'created_at' => now()->subMinutes(30)->toIso8601String(),
+                ],
+            ],
+        ]),
+        'api.resend.com/emails/em_25_new' => Http::response([
+            'id' => 'em_25_new',
+            'to' => ['ana@pipol.test'],
+            'from' => 'Kent Rato <support@wais.test>',
+            'subject' => '[WT-000025] Sky modem on smart olt alternative',
+            'last_event' => 'delivered',
+            'created_at' => now()->subMinutes(5)->toIso8601String(),
+            'html' => '<p>Latest reply body</p>',
+            'text' => 'Latest reply body',
+        ]),
+        'api.resend.com/emails/em_25_old' => Http::response([
+            'id' => 'em_25_old',
+            'to' => ['ana@pipol.test'],
+            'from' => 'Kent Rato <support@wais.test>',
+            'subject' => '[WT-000025] Sky modem on smart olt alternative',
+            'last_event' => 'bounced',
+            'created_at' => now()->subMinutes(20)->toIso8601String(),
+            'html' => '<p>Earlier reply body</p>',
+            'text' => 'Earlier reply body',
+        ]),
+    ]);
+
+    $this->actingAs($this->admin);
+
+    $component = livewire(EmailAudit::class)
+        ->assertSee('2 threads · 3 emails')
+        ->assertSee('Bounced')
+        ->call('openThread', 'ticket:WT-000025')
+        ->assertSee('2 emails')
+        ->assertSee('Latest reply body')
+        ->assertDontSee('Earlier reply body')
+        ->call('toggleEmail', 'em_25_old')
+        ->assertSee('Earlier reply body')
+        ->call('collapseThread')
+        ->assertSee('Latest reply body')
+        ->assertDontSee('Earlier reply body');
+
+    expect($component->instance()->threads())->toHaveCount(2);
+});

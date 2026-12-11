@@ -8,6 +8,7 @@ use App\Enums\TicketStatus;
 use App\Models\InboundEmail;
 use App\Models\Telco;
 use App\Models\Ticket;
+use App\Models\TicketRead;
 use App\Models\User;
 use App\Notifications\CompanyNotice;
 use App\Notifications\CompanyTicketUpdate;
@@ -238,3 +239,49 @@ it('emails managers about an automatic ticket once we reply', function () {
 it('sends emails from their own queue, so slow background work never holds them up', function (string $notification) {
     expect((new ReflectionClass($notification))->newInstanceWithoutConstructor()->viaQueues()['mail'])->toBe('mail');
 })->with([CompanyTicketUpdate::class, Invite::class, StaffAlert::class, TicketAlert::class, MonitoringDown::class, CompanyNotice::class]);
+
+it('batches back-to-back replies into one email, enforces cooldown, and skips if already read', function () {
+    $first = $this->tickets->reply($this->ticket, $this->agent, 'wag muna ipa manual set yung remote', false, TicketSource::Staff);
+    $second = $this->tickets->reply($this->ticket, $this->agent, 'automatic na yan pag nag migrate na', false, TicketSource::Staff);
+
+    // First reply is sent on mail (with a short batch delay) + database; second reply suppresses mail via cooldown.
+    Notification::assertSentTo($this->sender, CompanyTicketUpdate::class, function (CompanyTicketUpdate $mail, array $channels) use ($first) {
+        if ($mail->message?->id !== $first->id) {
+            return false;
+        }
+
+        $rendered = strip_tags((string) $mail->toMail($this->sender)->render());
+
+        return in_array('mail', $channels, true)
+            && in_array('database', $channels, true)
+            && array_key_exists('mail', $mail->delay)
+            && ! array_key_exists('database', $mail->delay)
+            && str_contains($rendered, 'wag muna ipa manual set yung remote')
+            && str_contains($rendered, 'automatic na yan pag nag migrate na');
+    });
+
+    Notification::assertSentTo($this->sender, CompanyTicketUpdate::class, fn (CompanyTicketUpdate $mail, array $channels) => $mail->message?->id === $second->id
+        && ! in_array('mail', $channels, true)
+        && in_array('database', $channels, true));
+
+    // Status emails like resolved are never suppressed by reply cooldown.
+    expect((new CompanyTicketUpdate($this->ticket, 'resolved'))->shouldSend($this->sender, 'mail'))->toBeTrue();
+
+    // When the client writes back, cooldown resets so staff's next answer emails them.
+    $this->tickets->reply($this->ticket, $this->sender, 'Sige po, thanks!', false, TicketSource::Portal);
+    $third = $this->tickets->reply($this->ticket, $this->agent, 'Migrated na po', false, TicketSource::Staff);
+
+    Notification::assertSentTo($this->sender, CompanyTicketUpdate::class, fn (CompanyTicketUpdate $mail, array $channels) => $mail->message?->id === $third->id
+        && in_array('mail', $channels, true));
+
+    // If the client already read a message in the portal, no email is sent at all.
+    $this->tickets->reply($this->ticket, $this->sender, 'Noted', false, TicketSource::Portal);
+    $fourth = $this->tickets->reply($this->ticket, $this->agent, 'All good now', false, TicketSource::Staff);
+    TicketRead::create([
+        'ticket_id' => $this->ticket->id,
+        'user_id' => $this->sender->id,
+        'message_id' => $fourth->id,
+        'read_at' => now(),
+    ]);
+    expect((new CompanyTicketUpdate($this->ticket, 'replied', $fourth))->shouldSend($this->sender, 'mail'))->toBeFalse();
+});

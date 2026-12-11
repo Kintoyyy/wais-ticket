@@ -13,6 +13,12 @@ class TicketEmail
     /** Avoids emailing the same staff member twice about the same ticket within this window. */
     public const COOLDOWN_MINUTES = 30;
 
+    /** Avoids emailing a client repeatedly while staff are actively chatting on the same ticket. */
+    public const COMPANY_REPLY_COOLDOWN_MINUTES = 15;
+
+    /** Short wait before sending a client reply email so back-to-back chat bubbles combine into one email, and online clients who already read it aren't emailed at all. */
+    public const COMPANY_REPLY_BATCH_MINUTES = 2;
+
     public static function subject(Ticket $ticket): string
     {
         return "[{$ticket->number}] {$ticket->subject}";
@@ -27,6 +33,22 @@ class TicketEmail
     public static function claimCooldown(int $ticketId, int $userId, int $minutes = self::COOLDOWN_MINUTES): bool
     {
         return Cache::add("mail:ticket:{$ticketId}:{$userId}", true, now()->addMinutes($minutes));
+    }
+
+    /** Returns true once per cooldown window for a client reply email on this ticket. */
+    public static function claimCompanyReplyCooldown(int $ticketId, int $userId, int $minutes = self::COMPANY_REPLY_COOLDOWN_MINUTES): bool
+    {
+        $epoch = (int) Cache::get("mail:company-reply:v:{$ticketId}", 0);
+
+        return Cache::add("mail:company-reply:{$ticketId}:{$epoch}:{$userId}", true, now()->addMinutes($minutes));
+    }
+
+    /** Lets the next staff reply email the company after the company writes back. */
+    public static function resetCompanyReplyCooldown(int $ticketId): void
+    {
+        $key = "mail:company-reply:v:{$ticketId}";
+
+        Cache::put($key, ((int) Cache::get($key, 0)) + 1, now()->addDay());
     }
 
     public static function addHeaders(Email $email, ?string $thread = null): void

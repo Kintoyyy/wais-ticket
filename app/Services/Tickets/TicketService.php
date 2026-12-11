@@ -21,6 +21,7 @@ use App\Models\User;
 use App\Notifications\CompanyTicketUpdate;
 use App\Notifications\StaffAlert;
 use App\Notifications\TicketAlert;
+use App\Services\Mail\TicketEmail;
 use App\Services\Pager\Pager;
 use App\Services\Support\OnCall;
 use App\Services\Support\SlaClock;
@@ -169,6 +170,8 @@ class TicketService
                 : $mentioned->filter(fn (User $u) => $u->isTelcoUser() && $u->telco_id === $ticket->telco_id && $u->id !== $actor?->id);
 
             if ($fromTelco) {
+                TicketEmail::resetCompanyReplyCooldown($ticket->id);
+
                 if (! $ticket->status->isActive() || $ticket->status === TicketStatus::WaitingTelco) {
                     $this->changeStatus($ticket, TicketStatus::Open, $actor);
                 }
