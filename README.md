@@ -1,21 +1,55 @@
-# Wais Ticket
+<div align="center">
 
-One place for every company's IT problems. Companies report them in a portal; our team handles them in an admin panel.
+<img src=".github/assets/banner.svg" alt="Wais Ticket: self-hosted IT helpdesk" width="100%">
+
+<br>
+
+**One place for every company's IT problems.**<br>
+Companies report them in a portal; your team handles them in an admin panel.
+
+<br>
+
+[![Laravel 13](https://img.shields.io/badge/Laravel-13-FF2D20?style=flat-square&logo=laravel&logoColor=white)](https://laravel.com)
+[![Filament 5](https://img.shields.io/badge/Filament-5-FDAE4B?style=flat-square&logoColor=white)](https://filamentphp.com)
+[![PHP 8.3](https://img.shields.io/badge/PHP-8.3-777BB4?style=flat-square&logo=php&logoColor=white)](https://www.php.net)
+[![MySQL](https://img.shields.io/badge/MySQL-8-4479A1?style=flat-square&logo=mysql&logoColor=white)](https://www.mysql.com)
+[![Docker](https://img.shields.io/badge/Docker-ready-2496ED?style=flat-square&logo=docker&logoColor=white)](docker-compose.yml)
+[![Tested with Pest](https://img.shields.io/badge/tested%20with-Pest-F472B6?style=flat-square)](https://pestphp.com)
+
+[Features](#features) ·
+[Install](#put-it-on-a-server) ·
+[Update](#update-it) ·
+[Backups](#backups) ·
+[Troubleshooting](#if-something-goes-wrong) ·
+[Develop](#run-it-on-your-own-computer)
+
+</div>
+
+---
+
+## Features
+
+| | |
+|---|---|
+| 🎫 **Tickets** | Companies open tickets in their own portal or by email. Your team triages, assigns and replies from one inbox, with canned replies, mentions and SLA targets. |
+| 📟 **On-call and paging** | On-call shifts, phone paging, Telegram and push alerts, plus a shift handover and a morning briefing. |
+| 📡 **Monitoring** | LibreNMS alerts and Cloudflare tunnel checks open tickets for you, and a tunnel's ticket resolves itself when it comes back up. Outages are tracked too. |
+| 🏢 **Client portal** | Each company sees its own tickets, people, contacts, reports, shared notes and billing. |
+| 📊 **Reports** | Monthly reports per company, exported to PDF. |
+| 🤖 **Optional AI** | Help writing replies, a look over tickets and devices, and daily briefings through OpenRouter or Google. Off until you turn it on. |
+| 🔒 **Security and audit** | Every change is logged. Secrets and API keys are encrypted at rest. |
+| 💾 **Backups and updates** | Nightly encrypted backups, one-command deploys and automatic updates from GitHub. |
 
 | Who | Where |
 |---|---|
-| Our team | `/admin` |
+| Your team | `/admin` |
 | Companies | `/portal` |
 
-Built with Laravel 13 and Filament 5. It needs PHP 8.3, and MySQL when running for real.
+### Built with
 
-- [Put it on a server](#put-it-on-a-server)
-- [After installing](#after-installing)
-- [Update it](#update-it)
-- [Update it automatically](#update-it-automatically)
-- [Backups](#backups)
-- [If something goes wrong](#if-something-goes-wrong)
-- [Run it on your own computer](#run-it-on-your-own-computer)
+[Laravel 13](https://laravel.com) · [Filament 5](https://filamentphp.com) · [Laravel Reverb](https://reverb.laravel.com) · [Tailwind CSS 4](https://tailwindcss.com) · [Pest](https://pestphp.com) · [Docker](https://www.docker.com)
+
+It needs PHP 8.3, and MySQL when running for real.
 
 ## Put it on a server
 
